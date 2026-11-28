@@ -61,6 +61,7 @@ public final class Inventario {
     private final ArbolAVL<Entrada> catalogo = new ArbolAVL<>();
     private final ArbolAVL<Reserva> reservas = new ArbolAVL<>();
     private PersistenciaInventario persistencia;
+    private CambioInventario oyente;
 
     /**
      * Inventario persistente: carga lo guardado en {@code carpetaDatos} (si existe) y
@@ -124,8 +125,10 @@ public final class Inventario {
         if (catalogo.contiene(producto.codigo())) {
             throw new IllegalArgumentException("Ya existe el producto " + producto.codigo());
         }
-        catalogo.insertar(producto.codigo(), new Entrada(producto, sedes.length));
+        Entrada entrada = new Entrada(producto, sedes.length);
+        catalogo.insertar(producto.codigo(), entrada);
         guardarProductos(() -> catalogo.eliminar(producto.codigo()));
+        notificar(entrada);
     }
 
     /**
@@ -151,7 +154,77 @@ public final class Inventario {
                 }
             });
         }
+        for (int i = 0; i < total; i++) {
+            notificar(catalogo.buscar(agregados[i]));
+        }
         return total;
+    }
+
+    /** Registra quién publica los cambios locales (mensajería). Null para desactivarlo. */
+    public synchronized void setOyente(CambioInventario oyente) {
+        this.oyente = oyente;
+    }
+
+    /** Publica la disponibilidad de todo el catálogo, p. ej. al iniciar o cuando se une una sede. */
+    public synchronized void publicarInventarioLocal() {
+        for (Entrada entrada : catalogo.enOrden(new Entrada[catalogo.tamano()])) {
+            notificar(entrada);
+        }
+    }
+
+    /**
+     * Aplica la sincronización recibida de otra sede. Si el producto no estaba en el
+     * catálogo, lo agrega. Los mensajes de la propia sede se ignoran.
+     */
+    public synchronized void aplicarCambioRemoto(String sede, Producto producto, int disponible) {
+        int indice = indiceSede(sede);
+        if (producto == null) {
+            throw new IllegalArgumentException("El producto no puede ser nulo");
+        }
+        if (disponible < 0) {
+            throw new IllegalArgumentException("La disponibilidad no puede ser negativa");
+        }
+        if (indice == local) {
+            return;
+        }
+        Entrada entrada = catalogo.buscar(producto.codigo());
+        if (entrada == null) {
+            entrada = new Entrada(producto, sedes.length);
+            catalogo.insertar(producto.codigo(), entrada);
+            guardarProductos(() -> catalogo.eliminar(producto.codigo()));
+        }
+        Entrada destino = entrada;
+        int anterior = destino.cantidades[indice];
+        destino.cantidades[indice] = disponible;
+        guardarEstado(() -> destino.cantidades[indice] = anterior);
+    }
+
+    /** Disponibilidad de un producto en todas las sedes, o null si no existe. O(log n). */
+    public synchronized DisponibilidadGlobal disponibilidadGlobal(String codigo) {
+        Entrada entrada = catalogo.buscar(exigirCodigo(codigo));
+        return entrada == null ? null : global(entrada);
+    }
+
+    /** Catálogo global de ConviTEC con la disponibilidad por sede, ordenado por código. */
+    public synchronized DisponibilidadGlobal[] consultarGlobal() {
+        Entrada[] entradas = catalogo.enOrden(new Entrada[catalogo.tamano()]);
+        DisponibilidadGlobal[] resultado = new DisponibilidadGlobal[entradas.length];
+        for (int i = 0; i < entradas.length; i++) {
+            resultado[i] = global(entradas[i]);
+        }
+        return resultado;
+    }
+
+    private DisponibilidadGlobal global(Entrada entrada) {
+        int[] porSede = entrada.cantidades.clone();
+        porSede[local] = disponible(entrada);
+        return new DisponibilidadGlobal(entrada.producto, sedes, porSede);
+    }
+
+    private void notificar(Entrada entrada) {
+        if (oyente != null) {
+            oyente.disponibleCambio(sedes[local], entrada.producto, disponible(entrada));
+        }
     }
 
     /** Devuelve el producto con ese código, o null si no existe. */
@@ -173,6 +246,7 @@ public final class Inventario {
         }
         entrada.cantidades[local] += cantidad;
         guardarEstado(() -> entrada.cantidades[local] -= cantidad);
+        notificar(entrada);
     }
 
     /** Descuenta unidades vendidas. No puede tocar unidades reservadas por pedidos. */
@@ -185,6 +259,7 @@ public final class Inventario {
         }
         entrada.cantidades[local] -= cantidad;
         guardarEstado(() -> entrada.cantidades[local] += cantidad);
+        notificar(entrada);
     }
 
     /** Unidades locales que se pueden vender o reservar. */
@@ -231,6 +306,7 @@ public final class Inventario {
             reservas.eliminar(reserva.idPedido);
             aplicarReserva(reserva, -1);
         });
+        notificar(reserva);
         return true;
     }
 
@@ -261,7 +337,14 @@ public final class Inventario {
             aplicarReserva(reserva, 1);
             reservas.insertar(reserva.idPedido, reserva);
         });
+        notificar(reserva);
         return true;
+    }
+
+    private void notificar(Reserva reserva) {
+        for (String codigo : reserva.codigos) {
+            notificar(catalogo.buscar(codigo));
+        }
     }
 
     /** signo = 1 aparta las unidades de la reserva, -1 las devuelve. */
