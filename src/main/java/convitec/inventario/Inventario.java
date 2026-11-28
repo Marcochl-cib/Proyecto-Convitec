@@ -1,9 +1,17 @@
 package convitec.inventario;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Path;
+
 /**
  * Catálogo e inventario de una sede. El catálogo es un {@link ArbolAVL} indexado por
  * código; cada nodo guarda el producto y sus cantidades en todas las sedes, de modo que
  * una sola búsqueda O(log n) responde tanto la consulta local como la global.
+ *
+ * <p>Con carpeta de datos, cada cambio se guarda de inmediato; si el guardado falla, el
+ * cambio se revierte en memoria y se lanza {@link UncheckedIOException}, así memoria y
+ * disco nunca divergen. Al iniciar se reconstruyen el AVL y las reservas desde los archivos.
  *
  * <p>Los métodos públicos son {@code synchronized}: la sede recibe llamadas de la interfaz
  * web y de los mensajes de otras sedes al mismo tiempo.
@@ -52,8 +60,32 @@ public final class Inventario {
     private final int local;
     private final ArbolAVL<Entrada> catalogo = new ArbolAVL<>();
     private final ArbolAVL<Reserva> reservas = new ArbolAVL<>();
+    private PersistenciaInventario persistencia;
 
     /**
+     * Inventario persistente: carga lo guardado en {@code carpetaDatos} (si existe) y
+     * guarda ahí cada cambio posterior.
+     *
+     * @throws IllegalStateException si los archivos son inconsistentes
+     */
+    public Inventario(String[] sedes, String sedeLocal, Path carpetaDatos) throws IOException {
+        this(sedes, sedeLocal);
+        PersistenciaInventario archivos = new PersistenciaInventario(carpetaDatos);
+        try {
+            for (Producto producto : archivos.cargarProductos()) {
+                agregarProducto(producto);
+            }
+            restaurar(archivos.cargarEstado());
+        } catch (IllegalArgumentException | IllegalStateException error) {
+            throw new IllegalStateException("Datos locales inconsistentes en " + carpetaDatos.getFileName()
+                    + ": " + error.getMessage(), error);
+        }
+        persistencia = archivos;
+    }
+
+    /**
+     * Inventario solo en memoria (pruebas).
+     *
      * @param sedes códigos de todas las sedes (pueden cambiar en la defensa)
      * @param sedeLocal código de la sede que ejecuta esta instancia
      */
@@ -93,6 +125,33 @@ public final class Inventario {
             throw new IllegalArgumentException("Ya existe el producto " + producto.codigo());
         }
         catalogo.insertar(producto.codigo(), new Entrada(producto, sedes.length));
+        guardarProductos(() -> catalogo.eliminar(producto.codigo()));
+    }
+
+    /**
+     * Agrega los productos de un archivo semilla que aún no estén en el catálogo.
+     *
+     * @return cantidad de productos agregados
+     */
+    public synchronized int importarProductos(Path archivo) throws IOException {
+        Producto[] nuevos = PersistenciaInventario.leerProductos(archivo);
+        String[] agregados = new String[nuevos.length];
+        int cantidad = 0;
+        for (Producto producto : nuevos) {
+            if (!catalogo.contiene(producto.codigo())) {
+                catalogo.insertar(producto.codigo(), new Entrada(producto, sedes.length));
+                agregados[cantidad++] = producto.codigo();
+            }
+        }
+        int total = cantidad;
+        if (total > 0) {
+            guardarProductos(() -> {
+                for (int i = 0; i < total; i++) {
+                    catalogo.eliminar(agregados[i]);
+                }
+            });
+        }
+        return total;
     }
 
     /** Devuelve el producto con ese código, o null si no existe. */
@@ -113,6 +172,7 @@ public final class Inventario {
             throw new IllegalArgumentException("La cantidad excede el máximo permitido para " + codigo);
         }
         entrada.cantidades[local] += cantidad;
+        guardarEstado(() -> entrada.cantidades[local] -= cantidad);
     }
 
     /** Descuenta unidades vendidas. No puede tocar unidades reservadas por pedidos. */
@@ -124,6 +184,7 @@ public final class Inventario {
                     + ": disponibles " + disponible(entrada) + ", solicitadas " + cantidad);
         }
         entrada.cantidades[local] -= cantidad;
+        guardarEstado(() -> entrada.cantidades[local] += cantidad);
     }
 
     /** Unidades locales que se pueden vender o reservar. */
@@ -164,10 +225,12 @@ public final class Inventario {
                 return false;
             }
         }
-        for (int i = 0; i < entradas.length; i++) {
-            entradas[i].reservado += reserva.cantidades[i];
-        }
+        aplicarReserva(reserva, 1);
         reservas.insertar(reserva.idPedido, reserva);
+        guardarEstado(() -> {
+            reservas.eliminar(reserva.idPedido);
+            aplicarReserva(reserva, -1);
+        });
         return true;
     }
 
@@ -177,11 +240,13 @@ public final class Inventario {
         if (reserva == null) {
             return false;
         }
-        for (int i = 0; i < reserva.codigos.length; i++) {
-            Entrada entrada = catalogo.buscar(reserva.codigos[i]);
-            entrada.reservado -= reserva.cantidades[i];
-            entrada.cantidades[local] -= reserva.cantidades[i];
-        }
+        aplicarReserva(reserva, -1);
+        descontarReservadas(reserva, 1);
+        guardarEstado(() -> {
+            descontarReservadas(reserva, -1);
+            aplicarReserva(reserva, 1);
+            reservas.insertar(reserva.idPedido, reserva);
+        });
         return true;
     }
 
@@ -191,10 +256,26 @@ public final class Inventario {
         if (reserva == null) {
             return false;
         }
-        for (int i = 0; i < reserva.codigos.length; i++) {
-            catalogo.buscar(reserva.codigos[i]).reservado -= reserva.cantidades[i];
-        }
+        aplicarReserva(reserva, -1);
+        guardarEstado(() -> {
+            aplicarReserva(reserva, 1);
+            reservas.insertar(reserva.idPedido, reserva);
+        });
         return true;
+    }
+
+    /** signo = 1 aparta las unidades de la reserva, -1 las devuelve. */
+    private void aplicarReserva(Reserva reserva, int signo) {
+        for (int i = 0; i < reserva.codigos.length; i++) {
+            catalogo.buscar(reserva.codigos[i]).reservado += signo * reserva.cantidades[i];
+        }
+    }
+
+    /** signo = 1 descuenta de las existencias locales, -1 las repone. */
+    private void descontarReservadas(Reserva reserva, int signo) {
+        for (int i = 0; i < reserva.codigos.length; i++) {
+            catalogo.buscar(reserva.codigos[i]).cantidades[local] -= signo * reserva.cantidades[i];
+        }
     }
 
     public synchronized boolean tieneReserva(String idPedido) {
@@ -246,6 +327,112 @@ public final class Inventario {
         return idPedido.strip();
     }
 
+    /** Reconstruye existencias y reservas desde el archivo. Se llama antes de activar el guardado. */
+    private void restaurar(PersistenciaInventario.Estado estado) {
+        for (PersistenciaInventario.FilaExistencia fila : estado.existencias()) {
+            Entrada entrada = catalogo.buscar(fila.codigo());
+            if (entrada == null) {
+                throw new IllegalStateException("Existencias de un producto inexistente: " + fila.codigo());
+            }
+            if (fila.cantidad() < 0) {
+                throw new IllegalStateException("Existencias negativas de " + fila.codigo());
+            }
+            int sede = buscarSede(fila.sede());
+            if (sede >= 0) { // una sede retirada de la configuración se ignora
+                entrada.cantidades[sede] = fila.cantidad();
+            }
+        }
+        PersistenciaInventario.FilaReserva[] filas = estado.reservas();
+        int inicio = 0;
+        while (inicio < filas.length) {
+            int fin = inicio;
+            while (fin < filas.length && filas[fin].pedido().equals(filas[inicio].pedido())) {
+                fin++;
+            }
+            String[] codigos = new String[fin - inicio];
+            int[] cantidades = new int[fin - inicio];
+            for (int i = inicio; i < fin; i++) {
+                codigos[i - inicio] = filas[i].codigo();
+                cantidades[i - inicio] = filas[i].cantidad();
+            }
+            if (!reservar(filas[inicio].pedido(), codigos, cantidades)) {
+                throw new IllegalStateException("La reserva " + filas[inicio].pedido()
+                        + " excede las existencias guardadas");
+            }
+            inicio = fin;
+        }
+    }
+
+    private void guardarProductos(Runnable revertir) {
+        if (persistencia == null) {
+            return;
+        }
+        Entrada[] entradas = catalogo.enOrden(new Entrada[catalogo.tamano()]);
+        Producto[] productos = new Producto[entradas.length];
+        for (int i = 0; i < entradas.length; i++) {
+            productos[i] = entradas[i].producto;
+        }
+        try {
+            persistencia.guardarProductos(productos);
+        } catch (IOException error) {
+            revertir.run();
+            throw new UncheckedIOException("No se pudo guardar el catálogo; el cambio se revirtió", error);
+        }
+    }
+
+    private void guardarEstado(Runnable revertir) {
+        if (persistencia == null) {
+            return;
+        }
+        Entrada[] entradas = catalogo.enOrden(new Entrada[catalogo.tamano()]);
+        int cantidadFilas = 0;
+        for (Entrada entrada : entradas) {
+            for (int cantidad : entrada.cantidades) {
+                if (cantidad != 0) {
+                    cantidadFilas++;
+                }
+            }
+        }
+        PersistenciaInventario.FilaExistencia[] existencias = new PersistenciaInventario.FilaExistencia[cantidadFilas];
+        int fila = 0;
+        for (Entrada entrada : entradas) {
+            for (int sede = 0; sede < sedes.length; sede++) {
+                if (entrada.cantidades[sede] != 0) {
+                    existencias[fila++] = new PersistenciaInventario.FilaExistencia(
+                            entrada.producto.codigo(), sedes[sede], entrada.cantidades[sede]);
+                }
+            }
+        }
+        Reserva[] activas = reservas.enOrden(new Reserva[reservas.tamano()]);
+        int cantidadLineas = 0;
+        for (Reserva reserva : activas) {
+            cantidadLineas += reserva.codigos.length;
+        }
+        PersistenciaInventario.FilaReserva[] lineas = new PersistenciaInventario.FilaReserva[cantidadLineas];
+        fila = 0;
+        for (Reserva reserva : activas) {
+            for (int i = 0; i < reserva.codigos.length; i++) {
+                lineas[fila++] = new PersistenciaInventario.FilaReserva(
+                        reserva.idPedido, reserva.codigos[i], reserva.cantidades[i]);
+            }
+        }
+        try {
+            persistencia.guardarEstado(existencias, lineas);
+        } catch (IOException error) {
+            revertir.run();
+            throw new UncheckedIOException("No se pudo guardar el inventario; el cambio se revirtió", error);
+        }
+    }
+
+    private int buscarSede(String sede) {
+        for (int i = 0; i < sedes.length; i++) {
+            if (sedes[i].equals(sede)) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
     private int disponible(Entrada entrada) {
         return entrada.cantidades[local] - entrada.reservado;
     }
@@ -259,14 +446,11 @@ public final class Inventario {
     }
 
     private int indiceSede(String sede) {
-        if (sede != null) {
-            for (int i = 0; i < sedes.length; i++) {
-                if (sedes[i].equals(sede.strip())) {
-                    return i;
-                }
-            }
+        int indice = sede == null ? -1 : buscarSede(sede.strip());
+        if (indice < 0) {
+            throw new IllegalArgumentException("Sede desconocida: " + sede);
         }
-        throw new IllegalArgumentException("Sede desconocida: " + sede);
+        return indice;
     }
 
     private static String exigirCodigo(String codigo) {

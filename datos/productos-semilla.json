@@ -1,0 +1,17 @@
+[
+  {"codigo": "BEB-001", "nombre": "Agua Cristal 600 ml", "descripcion": "Agua purificada sin gas", "categoria": "Bebidas", "precio": 700},
+  {"codigo": "BEB-002", "nombre": "Coca-Cola 600 ml", "descripcion": "Refresco gaseoso", "categoria": "Bebidas", "precio": 1100},
+  {"codigo": "BEB-003", "nombre": "Café Britt molido 340 g", "descripcion": "Café tostado y molido", "categoria": "Bebidas", "precio": 4200},
+  {"codigo": "BEB-004", "nombre": "Leche Dos Pinos 1 L", "descripcion": "Leche semidescremada", "categoria": "Bebidas", "precio": 1150},
+  {"codigo": "ABA-001", "nombre": "Arroz Tío Pelón 1 kg", "descripcion": "Arroz 99% grano entero", "categoria": "Abarrotes", "precio": 1250},
+  {"codigo": "ABA-002", "nombre": "Frijoles negros 800 g", "descripcion": "Frijoles negros en bolsa", "categoria": "Abarrotes", "precio": 1300},
+  {"codigo": "ABA-003", "nombre": "Salsa Lizano 280 ml", "descripcion": "Salsa inglesa tradicional", "categoria": "Abarrotes", "precio": 1450},
+  {"codigo": "ABA-004", "nombre": "Pan cuadrado 600 g", "descripcion": "Pan blanco en rebanadas", "categoria": "Abarrotes", "precio": 1600},
+  {"codigo": "SNK-001", "nombre": "Tosty plátano 150 g", "descripcion": "Plataninas con sal", "categoria": "Snacks", "precio": 1200},
+  {"codigo": "SNK-002", "nombre": "Galletas Pozuelo Chiky", "descripcion": "Galletas con cobertura de chocolate", "categoria": "Snacks", "precio": 650},
+  {"codigo": "SNK-003", "nombre": "Chocolate Gallito 40 g", "descripcion": "Barra de chocolate con leche", "categoria": "Snacks", "precio": 500},
+  {"codigo": "HIG-001", "nombre": "Jabón de baño 3 unidades", "descripcion": "Jabón en barra", "categoria": "Higiene", "precio": 1900},
+  {"codigo": "HIG-002", "nombre": "Pasta dental 100 ml", "descripcion": "Crema dental con flúor", "categoria": "Higiene", "precio": 1700},
+  {"codigo": "HIG-003", "nombre": "Papel higiénico 4 rollos", "descripcion": "Doble hoja", "categoria": "Higiene", "precio": 2300},
+  {"codigo": "LIM-001", "nombre": "Detergente 1 kg", "descripcion": "Detergente en polvo para ropa", "categoria": "Limpieza", "precio": 2800}
+]
