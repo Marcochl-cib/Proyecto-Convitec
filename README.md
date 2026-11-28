@@ -27,8 +27,6 @@ ConviTEC-Distribucion/           grafo de rutas y Dijkstra
 
 ## Módulo de catálogo e inventario (`convitec.inventario`)
 
-La documentación completa del módulo (diseño, persistencia, guía de integración y pruebas) está en [docs/modulo-catalogo-inventario.md](docs/modulo-catalogo-inventario.md).
-
 Cada sede crea un `Inventario`. El catálogo es un **árbol AVL** indexado por código de producto; [docs/catalogo-avl.md](docs/catalogo-avl.md) explica la elección. Cada nodo guarda el producto y su disponibilidad en todas las sedes, así que las consultas local y global son una sola búsqueda O(log n).
 
 ```java
