@@ -22,9 +22,36 @@ public final class Inventario {
         }
     }
 
+    /** Unidades apartadas para un pedido; los códigos no se repiten. */
+    private static final class Reserva {
+        private final String idPedido;
+        private final String[] codigos;
+        private final int[] cantidades;
+
+        private Reserva(String idPedido, String[] codigos, int[] cantidades) {
+            this.idPedido = idPedido;
+            this.codigos = codigos;
+            this.cantidades = cantidades;
+        }
+
+        private boolean mismoContenido(Reserva otra) {
+            if (codigos.length != otra.codigos.length) {
+                return false;
+            }
+            for (int i = 0; i < codigos.length; i++) {
+                int j = buscarCodigo(otra.codigos, otra.codigos.length, codigos[i]);
+                if (j < 0 || otra.cantidades[j] != cantidades[i]) {
+                    return false;
+                }
+            }
+            return true;
+        }
+    }
+
     private final String[] sedes;
     private final int local;
     private final ArbolAVL<Entrada> catalogo = new ArbolAVL<>();
+    private final ArbolAVL<Reserva> reservas = new ArbolAVL<>();
 
     /**
      * @param sedes códigos de todas las sedes (pueden cambiar en la defensa)
@@ -114,6 +141,109 @@ public final class Inventario {
                     entrada.reservado, disponible(entrada));
         }
         return resultado;
+    }
+
+    /**
+     * Aparta unidades locales para un pedido, todo o nada: si alguna línea no tiene
+     * disponibilidad no se reserva nada y devuelve false. Las líneas con el mismo código
+     * se suman. Repetir la misma reserva (mensaje duplicado) no tiene efecto.
+     */
+    public synchronized boolean reservar(String idPedido, String[] codigos, int[] cantidades) {
+        Reserva reserva = normalizar(exigirPedido(idPedido), codigos, cantidades);
+        Reserva existente = reservas.buscar(reserva.idPedido);
+        if (existente != null) {
+            if (!existente.mismoContenido(reserva)) {
+                throw new IllegalStateException("El pedido " + idPedido + " ya tiene otra reserva");
+            }
+            return true;
+        }
+        Entrada[] entradas = new Entrada[reserva.codigos.length];
+        for (int i = 0; i < entradas.length; i++) {
+            entradas[i] = exigirEntrada(reserva.codigos[i]);
+            if (disponible(entradas[i]) < reserva.cantidades[i]) {
+                return false;
+            }
+        }
+        for (int i = 0; i < entradas.length; i++) {
+            entradas[i].reservado += reserva.cantidades[i];
+        }
+        reservas.insertar(reserva.idPedido, reserva);
+        return true;
+    }
+
+    /** Convierte la reserva en venta: descuenta las existencias. False si no existe. */
+    public synchronized boolean confirmarReserva(String idPedido) {
+        Reserva reserva = reservas.eliminar(exigirPedido(idPedido));
+        if (reserva == null) {
+            return false;
+        }
+        for (int i = 0; i < reserva.codigos.length; i++) {
+            Entrada entrada = catalogo.buscar(reserva.codigos[i]);
+            entrada.reservado -= reserva.cantidades[i];
+            entrada.cantidades[local] -= reserva.cantidades[i];
+        }
+        return true;
+    }
+
+    /** Devuelve las unidades apartadas al inventario disponible. False si no existe. */
+    public synchronized boolean liberarReserva(String idPedido) {
+        Reserva reserva = reservas.eliminar(exigirPedido(idPedido));
+        if (reserva == null) {
+            return false;
+        }
+        for (int i = 0; i < reserva.codigos.length; i++) {
+            catalogo.buscar(reserva.codigos[i]).reservado -= reserva.cantidades[i];
+        }
+        return true;
+    }
+
+    public synchronized boolean tieneReserva(String idPedido) {
+        return reservas.contiene(exigirPedido(idPedido));
+    }
+
+    /** Valida las líneas y suma los códigos repetidos. O(k²) con k líneas por pedido (k pequeño). */
+    private static Reserva normalizar(String idPedido, String[] codigos, int[] cantidades) {
+        if (codigos == null || cantidades == null || codigos.length == 0
+                || codigos.length != cantidades.length) {
+            throw new IllegalArgumentException("Las líneas del pedido " + idPedido + " son inválidas");
+        }
+        String[] unicos = new String[codigos.length];
+        int[] sumas = new int[codigos.length];
+        int cantidadUnicos = 0;
+        for (int i = 0; i < codigos.length; i++) {
+            String codigo = exigirCodigo(codigos[i]);
+            exigirPositiva(cantidades[i]);
+            int j = buscarCodigo(unicos, cantidadUnicos, codigo);
+            if (j < 0) {
+                unicos[cantidadUnicos] = codigo;
+                sumas[cantidadUnicos++] = cantidades[i];
+            } else if (sumas[j] > Integer.MAX_VALUE - cantidades[i]) {
+                throw new IllegalArgumentException("La cantidad excede el máximo permitido para " + codigo);
+            } else {
+                sumas[j] += cantidades[i];
+            }
+        }
+        String[] codigosFinales = new String[cantidadUnicos];
+        int[] cantidadesFinales = new int[cantidadUnicos];
+        System.arraycopy(unicos, 0, codigosFinales, 0, cantidadUnicos);
+        System.arraycopy(sumas, 0, cantidadesFinales, 0, cantidadUnicos);
+        return new Reserva(idPedido, codigosFinales, cantidadesFinales);
+    }
+
+    private static int buscarCodigo(String[] codigos, int cantidad, String codigo) {
+        for (int i = 0; i < cantidad; i++) {
+            if (codigos[i].equals(codigo)) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private static String exigirPedido(String idPedido) {
+        if (idPedido == null || idPedido.isBlank()) {
+            throw new IllegalArgumentException("El identificador del pedido es obligatorio");
+        }
+        return idPedido.strip();
     }
 
     private int disponible(Entrada entrada) {
