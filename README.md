@@ -1,2 +1,241 @@
 # Proyecto-Convitec
 ConviTEC es un proyecto en Java que simula cuatro tiendas de conveniencia con inventario distribuido, gestión de pedidos y planificación de rutas de entrega mediante el algoritmo de Dijkstra.
+
+## Requisitos
+
+- JDK 17 o superior
+- Maven 3.9 o superior
+
+## Compilar y probar
+
+```bash
+mvn test        # compila y ejecuta todas las pruebas JUnit
+mvn package     # genera target/convitec-0.1.0.jar
+```
+
+## Estructura
+
+```
+pom.xml                          dependencias compartidas del equipo
+src/main/java/convitec/inventario/   catálogo e inventario de una sede
+src/main/java/convitec/mensajeria/   mensajería entre sedes con RabbitMQ
+src/test/java/convitec/                pruebas JUnit 5
+datos/productos-semilla.json     catálogo inicial de productos
+datos/<SEDE>/                    archivos locales de cada sede (no se versionan)
+docs/catalogo-avl.md             justificación del árbol AVL
+ConviTEC-Distribucion/           grafo de rutas y Dijkstra
+```
+
+## Módulo de catálogo e inventario (`convitec.inventario`)
+
+Cada sede crea un `Inventario`. El catálogo es un **árbol AVL** indexado por código de producto; [docs/catalogo-avl.md](docs/catalogo-avl.md) explica la elección. Cada nodo guarda el producto y su disponibilidad en todas las sedes, así que las consultas local y global son una sola búsqueda O(log n).
+
+```java
+String[] sedes = {"LIB", "ALA", "SJO", "LIM"};   // pueden cambiar en la defensa
+Inventario inventario = new Inventario(sedes, "SJO", Path.of("datos", "SJO"));
+inventario.importarProductos(Path.of("datos", "productos-semilla.json")); // solo agrega los que falten
+```
+
+### API para el equipo
+
+| Método | Uso |
+|---|---|
+| `agregarProducto(Producto)` | Registra un producto nuevo (rechaza duplicados) |
+| `buscarProducto(codigo)` | Producto o `null` |
+| `entradaExistencias(codigo, cantidad)` | Incorpora unidades nuevas |
+| `descontarExistencias(codigo, cantidad)` | Descuenta una venta directa |
+| `disponibleLocal(codigo)` | Existencias menos lo reservado |
+| `consultarLocal()` | `ExistenciaLocal[]` ordenado por código (vista de inventario local) |
+| `consultarGlobal()` | `DisponibilidadGlobal[]` con la disponibilidad por sede (vista de catálogo global) |
+| `disponibilidadGlobal(codigo)` | Qué sedes pueden surtir un producto |
+| `reservar(idPedido, codigos[], cantidades[])` | Aparta unidades, todo o nada; `false` si no alcanza |
+| `confirmarReserva(idPedido)` | Convierte la reserva en venta (descuenta existencias) |
+| `liberarReserva(idPedido)` | Devuelve las unidades al cancelar el pedido |
+| `setOyente(CambioInventario)` | Mensajería recibe cada cambio local para publicarlo |
+| `aplicarCambioRemoto(sede, producto, disponible)` | Aplica la sincronización recibida de otra sede |
+| `publicarInventarioLocal()` | Reenvía todo el inventario (al iniciar o cuando se une una sede) |
+
+Comportamiento garantizado:
+- **Reservas idempotentes.** Repetir `reservar` con el mismo pedido y el mismo contenido no hace nada. `confirmarReserva` y `liberarReserva` devuelven `false` si la reserva ya no existe. Esto tolera mensajes duplicados.
+- **Persistencia inmediata y atómica.** Si el guardado falla, el cambio se revierte en memoria y se lanza `UncheckedIOException`. Al reiniciar se reconstruyen el AVL, las existencias y las reservas, y los archivos inconsistentes se rechazan con un mensaje claro.
+- **Errores de entrada.** Un código inexistente, una cantidad menor o igual a 0 o una sede desconocida lanzan `IllegalArgumentException`. Existencias insuficientes en un descuento lanzan `IllegalStateException`.
+- **Concurrencia.** Todos los métodos públicos son `synchronized`, así que la web y el consumidor de RabbitMQ pueden llamarlos a la vez.
+
+### Integración con mensajería
+
+Lo hace `ServicioMensajeria` (ver la sección siguiente): registra el oyente con `setOyente` y aplica los mensajes recibidos con `aplicarCambioRemoto`, `reservar`, `confirmarReserva` y `liberarReserva`.
+
+### Diagrama de clases
+
+```mermaid
+classDiagram
+    class Inventario {
+        -String[] sedes
+        -ArbolAVL~Entrada~ catalogo
+        -ArbolAVL~Reserva~ reservas
+        +reservar(idPedido, codigos, cantidades) boolean
+        +confirmarReserva(idPedido) boolean
+        +liberarReserva(idPedido) boolean
+        +consultarLocal() ExistenciaLocal[]
+        +consultarGlobal() DisponibilidadGlobal[]
+        +aplicarCambioRemoto(sede, producto, disponible)
+    }
+    class ArbolAVL~V~ {
+        +insertar(clave, valor)
+        +buscar(clave) V
+        +eliminar(clave) V
+        +enOrden(destino) V[]
+    }
+    class Producto {
+        <<record>>
+        codigo, nombre, descripcion, categoria, precio
+    }
+    class CambioInventario {
+        <<interface>>
+        +disponibleCambio(sede, producto, disponible)
+    }
+    Inventario --> ArbolAVL : catálogo y reservas
+    Inventario --> PersistenciaInventario : guarda / carga
+    PersistenciaInventario --> Json
+    Inventario ..> Producto
+    Inventario ..> ExistenciaLocal
+    Inventario ..> DisponibilidadGlobal
+    Inventario --> CambioInventario : avisa cambios
+```
+
+## Módulo de mensajería entre sedes (`convitec.mensajeria`)
+
+Las sedes no comparten memoria ni archivos: **solo se hablan por mensajes** a través de RabbitMQ. Cada sede decide sobre su propio inventario; las demás se lo piden por mensaje.
+
+### Cómo funciona
+
+- **Sincronización.** Cuando cambia la disponibilidad de un producto, la sede difunde un mensaje `SYNC` (con el producto completo) a todas las demás, que actualizan su copia del inventario global. Al arrancar, cada sede publica su inventario y envía `SYNC_SOLICITUD` para que las demás vuelvan a publicar el suyo.
+- **Reservas.** Para un pedido que necesita productos de otra sede, se envía `RESERVAR`; la sede proveedora aplica `Inventario.reservar` (todo o nada) y responde con `RESPUESTA_RESERVA`. Luego `CONFIRMAR` (la reserva pasa a venta) o `LIBERAR` (se devuelven las unidades).
+- **Sede que no responde.** Una reserva remota espera la respuesta un máximo de `--timeout` ms (5 s por defecto). Si se vence, `reservarEn` devuelve `false`.
+- **Mensajes duplicados.** Cada mensaje lleva un id único. `TransporteSinDuplicados` (patrón Decorator) descarta los ya procesados y guarda los ids en `datos/<SEDE>/mensajes-procesados.txt`, así un duplicado tardío no vuelve a reservar un pedido ya confirmado.
+- **Sin pérdida de mensajes.** Colas durables, mensajes persistentes y confirmación (`ack`) solo después de procesar.
+
+### Topología en RabbitMQ
+
+| Elemento | Tipo | Uso |
+|---|---|---|
+| `convitec.sedes` | exchange `direct`, clave = código de la sede | mensajes dirigidos: `RESERVAR`, `RESPUESTA_RESERVA`, `CONFIRMAR`, `LIBERAR` |
+| `convitec.sync` | exchange `fanout` | mensajes a todas: `SYNC`, `SYNC_SOLICITUD` |
+| `convitec.sede.<SEDE>` | cola durable por sede | enlazada a los dos exchanges |
+
+Los mensajes son JSON plano con valores de texto (`CodecMensaje`).
+
+### API para pedidos (persona 3)
+
+```java
+ServicioMensajeria mensajeria = ...; // una por sede (la crea NodoSede)
+
+// Funcionan igual con la sede local o una remota:
+boolean ok = mensajeria.reservarEn("SJO", "PED-7", new String[]{"BEB-001"}, new int[]{4});
+mensajeria.confirmarEn("SJO", "PED-7");   // ruta válida: la reserva pasa a venta
+mensajeria.liberarEn("SJO", "PED-7");     // ruta inválida o falta algo: devuelve las unidades
+```
+
+| Método | Devuelve |
+|---|---|
+| `reservarEn(sede, idPedido, codigos[], cantidades[])` | `true` si se apartó; `false` si no alcanza, la sede no respondió a tiempo o no se pudo enviar |
+| `confirmarEn(sede, idPedido)` | local: `false` si no había reserva; remota: `true` si el mensaje se envió |
+| `liberarEn(sede, idPedido)` | igual que `confirmarEn` |
+
+Reglas de uso:
+1. Usar **el mismo `idPedido` en todas las sedes** del pedido.
+2. Si `reservarEn` devuelve `false` en cualquier sede, hay que llamar `liberarEn` en **todas** las sedes ya consultadas, incluida la que falló: si fue por falta de respuesta, esa sede pudo haber reservado igual. Liberar es seguro aunque no haya reserva.
+3. Un código de sede desconocido lanza `IllegalArgumentException`.
+
+### Diagrama de clases
+
+```mermaid
+classDiagram
+    class ServicioMensajeria {
+        +iniciar()
+        +reservarEn(sede, idPedido, codigos, cantidades) boolean
+        +confirmarEn(sede, idPedido) boolean
+        +liberarEn(sede, idPedido) boolean
+        +cerrar()
+    }
+    class Transporte {
+        <<interface>>
+        +iniciar(sedeLocal, receptor)
+        +enviar(sedeDestino, mensaje)
+        +difundir(mensaje)
+        +cerrar()
+    }
+    class TransporteRabbitMQ
+    class RedMemoria
+    class TransporteSinDuplicados
+    class Mensaje {
+        <<record>>
+        id, tipo, origen, destino, idPedido, correlacion
+    }
+    class CodecMensaje
+    class NodoSede
+    class ConsolaSede
+    ServicioMensajeria --> Transporte
+    ServicioMensajeria --> Inventario
+    ServicioMensajeria ..> Mensaje
+    Transporte <|.. TransporteRabbitMQ
+    Transporte <|.. RedMemoria : pruebas
+    Transporte <|.. TransporteSinDuplicados
+    TransporteSinDuplicados o--> Transporte : decora
+    TransporteRabbitMQ ..> CodecMensaje
+    NodoSede --> ServicioMensajeria
+    NodoSede --> ConsolaSede
+    ConsolaSede --> ServicioMensajeria
+```
+
+### Instalar RabbitMQ (Windows)
+
+1. Instalar Erlang como administrador: `winget install --id Erlang.ErlangOTP -e`
+2. Instalar RabbitMQ con el instalador de <https://github.com/rabbitmq/rabbitmq-server/releases> (versión compatible con la de Erlang), como administrador. Queda como servicio de Windows, en el puerto 5672.
+3. Opcional, panel web en <http://localhost:15672> (usuario `guest`, clave `guest`), desde la carpeta `sbin` de RabbitMQ y como administrador:
+   ```powershell
+   .\rabbitmq-plugins.bat enable rabbitmq_management
+   ```
+   Si `rabbitmqctl` falla con "Erlang distribution failed", copiar la cookie del servicio y reiniciar:
+   ```powershell
+   Copy-Item "C:\Windows\System32\config\systemprofile\.erlang.cookie" "$env:USERPROFILE\.erlang.cookie" -Force
+   Restart-Service RabbitMQ
+   ```
+
+### Ejecutar una sede
+
+Una instancia por sede, cada una en su terminal (o en su computadora):
+
+```powershell
+mvn compile exec:java "-Dexec.args=--sede SJO"
+mvn compile exec:java "-Dexec.args=--sede LIB --rabbit-host 192.168.0.10 --usuario convitec --clave <clave>"
+```
+
+| Opción | Por defecto | Significado |
+|---|---|---|
+| `--sede <CODIGO>` | (obligatoria) | código de esta sede |
+| `--sedes <A,B,C,D>` | `LIB,ALA,SJO,LIM` | códigos de todas las sedes |
+| `--rabbit-host <host>` | `localhost` | máquina donde corre RabbitMQ |
+| `--rabbit-puerto <n>` | `5672` | puerto de RabbitMQ |
+| `--usuario`, `--clave` | `guest` / `guest` | credenciales de RabbitMQ |
+| `--datos <carpeta>` | `datos/<CODIGO>` | archivos locales de la sede |
+| `--semilla <archivo>` | `datos/productos-semilla.json` | catálogo inicial |
+| `--timeout <ms>` | `5000` | espera máxima de una reserva remota |
+
+Cada instancia abre una consola de prueba: `ayuda`, `global`, `local`, `entrada <codigo> <cant>`, `reservar <sede> <pedido> <cod:cant,...>`, `confirmar <sede> <pedido>`, `liberar <sede> <pedido>`, `salir`.
+
+### Probar en dos computadoras
+
+El usuario `guest` de RabbitMQ solo funciona desde la misma máquina. En la computadora que aloja RabbitMQ (administrador, desde `sbin`):
+
+```powershell
+.\rabbitmqctl.bat add_user convitec <clave>
+.\rabbitmqctl.bat set_permissions -p / convitec ".*" ".*" ".*"
+New-NetFirewallRule -DisplayName "RabbitMQ 5672" -Direction Inbound -Protocol TCP -LocalPort 5672 -Action Allow
+```
+
+Las sedes de la otra computadora se inician con `--rabbit-host <IP de la que aloja RabbitMQ> --usuario convitec --clave <clave>`. Ambas computadoras deben estar en la misma red.
+
+### Pruebas
+
+`mvn test` incluye las pruebas de mensajería: codificación de mensajes, descarte de duplicados (también tras reiniciar), sincronización entre sedes, reserva, confirmación y liberación remotas, sede que no responde, mensajes inválidos y consola. Usan `RedMemoria`, una red en memoria, así que no necesitan RabbitMQ.
