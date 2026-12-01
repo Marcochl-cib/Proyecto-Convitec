@@ -10,6 +10,8 @@ import convitec.distribucion.GrafoDistribucion;
 import convitec.pedidos.GestorPedidos;
 import convitec.pedidos.ValidadorRutaGrafo;
 import java.nio.file.Path;
+import com.sun.net.httpserver.HttpServer;
+import convitec.web.ServidorWeb;
 
 /**
  * Arranca una instancia de sede: inventario con persistencia local, mensajería por RabbitMQ y una
@@ -53,8 +55,21 @@ public final class NodoSede {
             GestorPedidos pedidos = new GestorPedidos(
                 inventario, servicio, new ValidadorRutaGrafo(grafo), config.carpetaDatos());
             pedidos.recuperarPedidosInterrumpidos();
-            new ConsolaSede(inventario, servicio,
-                    new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8)), System.out, pedidos, grafo).ejecutar();
+            int puertoWeb = switch (config.sede()) {
+                case "ALA" -> 8081;
+                case "LIB" -> 8082;
+                case "LIM" -> 8083;
+                default -> 8080;
+            };
+
+            HttpServer servidorWeb = ServidorWeb.iniciar(puertoWeb);
+            try {
+                new ConsolaSede(inventario, servicio,
+                        new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8)),
+                        System.out, pedidos, grafo).ejecutar();
+            } finally {
+                servidorWeb.stop(0);
+            }
         } finally {
             servicio.cerrar();
         }
