@@ -6,6 +6,8 @@ import convitec.inventario.Inventario;
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.PrintStream;
+import convitec.pedidos.GestorPedidos;
+import convitec.pedidos.ResultadoPedido;
 
 /**
  * Consola de texto de una sede, para probar la mensajería (también entre computadoras) sin la
@@ -15,14 +17,22 @@ public final class ConsolaSede {
 
     private final Inventario inventario;
     private final ServicioMensajeria servicio;
+    private final GestorPedidos pedidos;
     private final BufferedReader entrada;
     private final PrintStream salida;
 
-    public ConsolaSede(Inventario inventario, ServicioMensajeria servicio, BufferedReader entrada, PrintStream salida) {
+    public ConsolaSede(Inventario inventario, ServicioMensajeria servicio,
+            BufferedReader entrada, PrintStream salida) {
+        this(inventario, servicio, entrada, salida, null);
+    }
+
+    public ConsolaSede(Inventario inventario, ServicioMensajeria servicio,
+            BufferedReader entrada, PrintStream salida, GestorPedidos pedidos) {
         this.inventario = inventario;
         this.servicio = servicio;
         this.entrada = entrada;
         this.salida = salida;
+        this.pedidos = pedidos;
     }
 
     /** Lee y ejecuta comandos hasta "salir" o el fin de la entrada. */
@@ -66,6 +76,18 @@ public final class ConsolaSede {
             case "liberar" -> {
                 exigir(p, 3, "liberar <sede> <pedido>");
                 salida.println(servicio.liberarEn(p[1], p[2]) ? "Liberación enviada/aplicada." : "No se pudo liberar.");
+            }
+            case "pedido" -> {
+                if (pedidos == null) {
+                    throw new IllegalStateException("La gestión de pedidos no está disponible");
+                }
+                if (p.length < 4) {
+                    throw new IllegalArgumentException("Uso: pedido <codigo> <cantidad> <destino>");
+                }
+                String destino = String.join(" ", java.util.Arrays.copyOfRange(p, 3, p.length));
+                ResultadoPedido resultado = pedidos.registrarPedido(
+                        destino, new String[]{p[1]}, new int[]{entero(p[2])});
+                salida.println(resultado.mensaje());
             }
             default -> salida.println("Comando desconocido: " + p[0] + ". Escribí 'ayuda'.");
         }
@@ -125,6 +147,9 @@ public final class ConsolaSede {
         salida.println("  reservar <sede> <pedido> <cod:cant,...>  aparta unidades en una sede");
         salida.println("  confirmar <sede> <pedido>                convierte la reserva en venta");
         salida.println("  liberar <sede> <pedido>                  devuelve las unidades apartadas");
+        if (pedidos != null) {
+            salida.println("  pedido <codigo> <cantidad> <destino>     registra un pedido");
+        }
         salida.println("  salir");
     }
 
