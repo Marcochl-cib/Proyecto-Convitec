@@ -54,7 +54,7 @@ public final class NodoSede {
                 inventario, servicio, new ValidadorRutaGrafo(grafo), config.carpetaDatos());
             pedidos.recuperarPedidosInterrumpidos();
             new ConsolaSede(inventario, servicio,
-                    new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8)), System.out).ejecutar();
+                    new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8)), System.out, pedidos).ejecutar();
         } finally {
             servicio.cerrar();
         }
