@@ -6,6 +6,10 @@ import java.io.IOException;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import convitec.distribucion.GrafoDistribucion;
+import convitec.pedidos.GestorPedidos;
+import convitec.pedidos.ValidadorRutaGrafo;
+import java.nio.file.Path;
 
 /**
  * Arranca una instancia de sede: inventario con persistencia local, mensajería por RabbitMQ y una
@@ -45,6 +49,10 @@ public final class NodoSede {
             return;
         }
         try {
+            GrafoDistribucion grafo = GrafoDistribucion.cargar(Path.of("datos", "rutas.json"));
+            GestorPedidos pedidos = new GestorPedidos(
+                inventario, servicio, new ValidadorRutaGrafo(grafo), config.carpetaDatos());
+            pedidos.recuperarPedidosInterrumpidos();
             new ConsolaSede(inventario, servicio,
                     new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8)), System.out).ejecutar();
         } finally {
