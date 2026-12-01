@@ -3,15 +3,16 @@ package convitec.inventario;
 /**
  * JSON mínimo para los archivos de la sede: un arreglo de objetos planos cuyos valores
  * son textos o enteros. Lectura en una sola pasada O(tamaño del texto), sin expresiones
- * regulares ni colecciones del lenguaje.
+ * regulares ni colecciones del lenguaje. Es pública para que otros módulos (por ejemplo,
+ * pedidos) guarden sus archivos con el mismo formato sin duplicar el lector.
  */
-final class Json {
+public final class Json {
 
     private Json() {
     }
 
     /** Objeto plano leído de un archivo. */
-    static final class Objeto {
+    public static final class Objeto {
         private String[] claves = new String[8];
         private String[] valores = new String[8];
         private boolean[] esTexto = new boolean[8];
@@ -44,7 +45,7 @@ final class Json {
             throw new IllegalArgumentException("Falta el campo \"" + clave + "\"");
         }
 
-        String texto(String clave) {
+        public String texto(String clave) {
             int i = indice(clave);
             if (!esTexto[i]) {
                 throw new IllegalArgumentException("El campo \"" + clave + "\" debe ser texto");
@@ -52,7 +53,7 @@ final class Json {
             return valores[i];
         }
 
-        long entero(String clave) {
+        public long entero(String clave) {
             int i = indice(clave);
             if (esTexto[i]) {
                 throw new IllegalArgumentException("El campo \"" + clave + "\" debe ser un número");
@@ -64,7 +65,7 @@ final class Json {
             }
         }
 
-        int enteroInt(String clave) {
+        public int enteroInt(String clave) {
             long valor = entero(clave);
             if (valor < Integer.MIN_VALUE || valor > Integer.MAX_VALUE) {
                 throw new IllegalArgumentException("Número fuera de rango en \"" + clave + "\"");
@@ -74,12 +75,12 @@ final class Json {
     }
 
     /** Construye un arreglo JSON con un objeto por línea. */
-    static final class Escritor {
+    public static final class Escritor {
         private final StringBuilder texto = new StringBuilder("[");
         private boolean hayObjetos;
         private boolean hayCampos;
 
-        Escritor objeto() {
+        public Escritor objeto() {
             if (hayObjetos) {
                 texto.append("},");
             }
@@ -89,19 +90,19 @@ final class Json {
             return this;
         }
 
-        Escritor campo(String clave, String valor) {
+        public Escritor campo(String clave, String valor) {
             separar(clave);
             escribirTexto(valor);
             return this;
         }
 
-        Escritor campo(String clave, long valor) {
+        public Escritor campo(String clave, long valor) {
             separar(clave);
             texto.append(valor);
             return this;
         }
 
-        String terminar() {
+        public String terminar() {
             return texto.append(hayObjetos ? "}\n]\n" : "]\n").toString();
         }
 
@@ -137,7 +138,7 @@ final class Json {
         }
     }
 
-    static Objeto[] leerArreglo(String json) {
+    public static Objeto[] leerArreglo(String json) {
         return new Lector(json).leerArreglo();
     }
 

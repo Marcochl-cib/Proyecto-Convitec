@@ -19,10 +19,12 @@ mvn package     # genera target/convitec-0.1.0.jar
 pom.xml                          dependencias compartidas del equipo
 src/main/java/convitec/inventario/   catálogo e inventario de una sede
 src/main/java/convitec/mensajeria/   mensajería entre sedes con RabbitMQ
+src/main/java/convitec/pedidos/      registro de pedidos, pendientes e historial de una sede
 src/test/java/convitec/                pruebas JUnit 5
 datos/productos-semilla.json     catálogo inicial de productos
 datos/<SEDE>/                    archivos locales de cada sede (no se versionan)
 docs/catalogo-avl.md             justificación del árbol AVL
+docs/pedidos-pendientes.md       qué falta para integrar pedidos con rutas, web y main
 ConviTEC-Distribucion/           grafo de rutas y Dijkstra
 ```
 
@@ -239,3 +241,57 @@ Las sedes de la otra computadora se inician con `--rabbit-host <IP de la que alo
 ### Pruebas
 
 `mvn test` incluye las pruebas de mensajería: codificación de mensajes, descarte de duplicados (también tras reiniciar), sincronización entre sedes, reserva, confirmación y liberación remotas, sede que no responde, mensajes inválidos y consola. Usan `RedMemoria`, una red en memoria, así que no necesitan RabbitMQ.
+
+## Módulo de gestión de pedidos (`convitec.pedidos`)
+
+Cada sede crea un `GestorPedidos`. Un pedido tiene uno o varios productos y un punto de entrega, y puede usar productos
+de cualquier sede.
+
+### Cómo se registra un pedido
+
+1. **Elegir proveedores.** Con el catálogo global, cada producto lo surte una sola sede: la local si le alcanza; si no,
+   la que tenga más unidades disponibles. Si ninguna sede tiene la cantidad completa, el pedido se rechaza sin reservar.
+2. **Reservar** en cada sede proveedora con `reservarEn` (local directo, remotas por mensaje). Todas usan el mismo id.
+3. **Validar la ruta** desde la sede hasta el destino (`ValidadorRuta`).
+4. **Confirmar** en todas las sedes (se descuentan las existencias) y dejar el pedido pendiente de entrega. Si falló
+   una reserva o no hay ruta, se **liberan las reservas en todas las sedes consultadas** y el pedido queda rechazado con
+   el motivo.
+
+```java
+GestorPedidos pedidos = new GestorPedidos(inventario, mensajeria, new ValidadorRutaPendiente(), Path.of("datos", "SJO"));
+pedidos.recuperarPedidosInterrumpidos();   // después de mensajeria.iniciar()
+
+ResultadoPedido r = pedidos.registrarPedido("Cartago", new String[]{"BEB-001", "SNK-002"}, new int[]{3, 1});
+System.out.println(r.mensaje());           // "Pedido SJO-000001 aceptado: ..." o "... rechazado: <motivo>."
+```
+
+### API para el equipo
+
+| Método | Uso |
+|---|---|
+| `registrarPedido(destino, codigos[], cantidades[])` | Registra y devuelve `ResultadoPedido` (aceptado o rechazado, con mensaje) |
+| `historial()` | Todos los pedidos de la sede, en orden de registro |
+| `pendientes()` | Pedidos aceptados sin entregar |
+| `entregados()` | Pedidos entregados: el historial de ventas |
+| `buscar(id)` | Un pedido o `null` |
+| `destinosPendientes()` | Destinos sin repetir, para planificar el recorrido |
+| `pendientesHacia(destino)` | Pedidos que se entregan en una misma parada |
+| `marcarEntregado(id, minutos)` | Lo pasa a entregado con la fecha y el tiempo de traslado |
+| `recuperarPedidosInterrumpidos()` | Al iniciar: libera o confirma lo que quedó a medias |
+
+`Pedido` ofrece `id()`, `fecha()`, `estado()`, `destino()`, `lineas()`, `sedesProveedoras()`, `monto()`, `motivo()`,
+`fechaEntrega()`, `minutosTraslado()` y `rendimiento()` (monto / minutos, para "peores pedidos").
+
+### Estructuras y persistencia
+
+- Historial y pendientes son dos `ArbolAVL` indexados por id. Los ids llevan ceros a la izquierda (`SJO-000042`), así
+  el recorrido en orden devuelve los pedidos en el orden de registro sin ordenar: buscar, agregar y sacar un pendiente
+  cuestan O(log n).
+- `datos/<SEDE>/pedidos.json`, con escritura atómica. El pedido se guarda como `EN_PROCESO` antes de reservar y como
+  `PENDIENTE` antes de confirmar. Si la sede se cae a la mitad, al reiniciar se liberan las reservas de los pedidos
+  en proceso y se reenvían las confirmaciones que no salieron (confirmar y liberar son idempotentes).
+
+### Pendiente
+
+La validación de rutas usa `ValidadorRutaPendiente` (acepta todo) hasta que el grafo de distribución se pueda usar
+desde Maven. Ver [docs/pedidos-pendientes.md](docs/pedidos-pendientes.md).
