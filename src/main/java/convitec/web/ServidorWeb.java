@@ -7,9 +7,13 @@ import java.nio.charset.StandardCharsets;
 
 public final class ServidorWeb {
 
-    public static void main(String[] args) throws IOException {
+       public static void main(String[] args) throws IOException {
+           iniciar(8080);
+       }
+
+    public static HttpServer iniciar(int puerto) throws IOException {
         HttpServer servidor = HttpServer.create(
-                new InetSocketAddress("127.0.0.1", 8080), 0);
+            new InetSocketAddress("127.0.0.1", puerto), 0);
 
         servidor.createContext("/", intercambio -> {
             byte[] pagina = """
@@ -34,8 +38,8 @@ public final class ServidorWeb {
                 salida.write(pagina);
             }
         });
-
         servidor.start();
-        System.out.println("ConviTEC disponible en http://127.0.0.1:8080/");
+        System.out.println("ConviTEC disponible en http://127.0.0.1:" + puerto + "/");
+        return servidor;
     }
 }
