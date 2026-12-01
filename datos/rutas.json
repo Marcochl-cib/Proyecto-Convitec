@@ -1,0 +1,6 @@
+[
+  {"origen": "SJO", "destino": "Cartago", "tiempo": 30},
+  {"origen": "SJO", "destino": "Tres Ríos", "tiempo": 9},
+  {"origen": "Tres Ríos", "destino": "Cartago", "tiempo": 11},
+  {"origen": "LIB", "destino": "LIM", "tiempo": 120}
+]
