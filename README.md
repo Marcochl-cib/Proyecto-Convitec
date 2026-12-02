@@ -20,6 +20,8 @@ pom.xml                          dependencias compartidas del equipo
 src/main/java/convitec/inventario/   catálogo e inventario de una sede
 src/main/java/convitec/mensajeria/   mensajería entre sedes con RabbitMQ
 src/main/java/convitec/pedidos/      registro de pedidos, pendientes e historial de una sede
+src/main/java/convitec/distribucion/ grafo de rutas y Dijkstra
+src/main/java/convitec/ventas/       estadísticas de ventas: producto estrella y peores pedidos
 src/main/java/convitec/web/          servidor HTTP de la sede (pantallas + API JSON)
 src/main/resources/web/          pantallas web (.html), estilos.css y comun.js
 src/test/java/convitec/                pruebas JUnit 5
@@ -27,7 +29,9 @@ datos/productos-semilla.json     catálogo inicial de productos
 datos/<SEDE>/                    archivos locales de cada sede (no se versionan)
 docs/catalogo-avl.md             justificación del árbol AVL
 docs/pedidos-pendientes.md       qué falta para integrar pedidos con rutas, web y main
-ConviTEC-Distribucion/           grafo de rutas y Dijkstra
+docs/uml-sistema.md              diagrama de clases completo del sistema
+docs/diseno-di1-di4.md           documento de diseño (atributo Diseño, DI1–DI4)
+datos/rutas.json                 rutas de distribución (grafo)
 ```
 
 ## Módulo de catálogo e inventario (`convitec.inventario`)
@@ -295,11 +299,11 @@ System.out.println(r.mensaje());           // "Pedido SJO-000001 aceptado: ..." 
 
 ### Pendiente
 
-- [ ] Integrar el módulo de Ventas y estadísticas. Debe mostrar el historial de ventas por sede, el producto estrella por ingresos y los pedidos entregados con menor rendimiento.
+- [x] Integrar el módulo de Ventas y estadísticas. Debe mostrar el historial de ventas por sede, el producto estrella por ingresos y los pedidos entregados con menor rendimiento.
 - [ ] Probar las cuatro sedes en al menos dos computadoras conectadas. Verificar la sincronización del inventario, el registro de pedidos entre sedes y su entrega.
 - [ ] Verificar las salidas automáticas a las 11:00 a. m. y a las 3:00 p. m. con la configuración real.
-- [ ] Completar el diagrama UML del sistema e incluir las clases y relaciones de Distribución.
-- [ ] Completar el documento de diseño con los apartados DI1–DI4.
+- [x] Completar el diagrama UML del sistema e incluir las clases y relaciones de Distribución. Ver [docs/uml-sistema.md](docs/uml-sistema.md).
+- [x] Completar el documento de diseño con los apartados DI1–DI4. Ver [docs/diseno-di1-di4.md](docs/diseno-di1-di4.md).
 
 ## Interfaz web (`convitec.web`)
 
@@ -326,10 +330,11 @@ las respuestas JSON son un arreglo de objetos planos (el formato de `convitec.in
 | Entrada de existencias | `GET /entrada.html` | `POST /api/inventario/entrada` | formulario `codigo=BEB-001&cantidad=5` | `200 [{codigo, disponible}]` · `400 [{error}]` código inexistente, cantidad no entera o ≤ 0 · `500 [{error}]` no se pudo guardar |
 | Nuevo pedido | `GET /pedido-nuevo.html` | `GET /api/catalogo` · `GET /api/pedidos/destinos` · `POST /api/pedidos` | formulario `destino=Cartago&codigo=BEB-001&cantidad=3&codigo=SNK-002&cantidad=1` (un par `codigo`/`cantidad` por producto, en orden) | destinos: `[{nombre, alcanzable, sede}]` · registro: `200 [{aceptado, id, estado, monto, sedes, mensaje}]` (aceptado o rechazado con su motivo) · `400 [{error}]` sin destino o productos, cantidad no entera o ≤ 0, producto inexistente · `500 [{error}]` no se pudo guardar |
 | Pedidos (pendientes e historial) | `GET /pedidos.html` (`#pendientes` o `#historial`) | `GET /api/pedidos[?estado=PENDIENTE\|ENTREGADO\|RECHAZADO]` (cada 5 s) · `GET /api/pedidos/detalle?id=SJO-000001` | — | `[{id, fecha, destino, estado, monto, unidades, productos, sedes, motivo, fechaEntrega, minutos}]` en orden de registro · detalle: `[{codigo, nombre, cantidad, precio, subtotal, sede}]` · `400 [{error}]` estado o pedido desconocido |
+| Ventas y estadísticas | `GET /ventas.html` | `GET /api/ventas` · `GET /api/ventas/resumen` · `GET /api/ventas/peores[?n=5]` (cada 5 s) · `GET /api/pedidos/detalle?id=...` | `n`: cuántos pedidos (1 a 50, por defecto 5) | ventas y peores: `[{id, fecha, fechaEntrega, destino, productos, unidades, monto, minutos, rendimiento}]` (`rendimiento` = colones por minuto, redondeado; 0 si el traslado fue de 0 minutos) · resumen: `[{pedidos, unidades, ingresos, estrellaCodigo, estrellaNombre, estrellaUnidades, estrellaIngresos}]` · `400 [{error}]` si `n` no es entero entre 1 y 50 |
 
 - Método equivocado → `405` con encabezado `Allow`; ruta o archivo inexistente → `404`.
 - Las rutas de pedidos están en `WebPedidos` (no en `ServidorWeb`), para que cada módulo agregue las suyas en su propio
-  archivo sin conflictos de Git. `ServidorWeb.iniciar` solo llama a `WebPedidos.registrar(...)`.
+  archivo sin conflictos de Git. `ServidorWeb.iniciar` solo llama a `WebPedidos.registrar(...)` y `WebVentas.registrar(...)`.
 - En los destinos aparecen también los que no tienen ruta desde la sede (`alcanzable = 0`): elegirlos muestra el rechazo
   con la liberación de reservas que pide el enunciado.
 - La entrada llama a `Inventario.entradaExistencias`; la mensajería difunde el `SYNC` sola, así que el catálogo de las
@@ -345,6 +350,13 @@ las respuestas JSON son un arreglo de objetos planos (el formato de `convitec.in
    valida ruta y método y convierte `IllegalArgumentException` en `400`. Documentarla en la tabla de arriba.
 
 `comun.js` también expone `sedeActual` (promesa con `{codigo, sedes}`), `colones(monto)` y `celda(fila, texto, clase)`.
+
+### Ventas y estadísticas
+
+- **Ventas** (`/ventas.html`) muestra el historial de ventas de la sede (pedidos entregados; al hacer clic en uno salen sus productos, cantidades y precios), el **producto estrella** y los **pedidos de menor rendimiento**. Se actualiza sola cada 5 segundos.
+- **Producto estrella:** el de mayores ingresos, es decir, unidades vendidas × precio unitario sumado en todos los pedidos entregados. Si dos empatan, gana el de código menor.
+- **Peores pedidos:** menor rendimiento = monto del pedido ÷ minutos de traslado. Un traslado de 0 minutos tiene rendimiento infinito, así que nunca queda entre los peores si hay otros.
+- El cálculo está en `convitec.ventas.EstadisticasVentas` (un `ArbolAVL` por código de producto y una inserción ordenada en un arreglo fijo, sin `sort` ni colecciones nativas). Las rutas están en `WebVentas`.
 
 ### Distribución y entregas
 
