@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="es">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Inventario local | ConviTEC</title>
+</head>
+<body>
+    <h1>Inventario local</h1>
+    <p id="estado" role="status">Cargando inventario…</p>
+
+    <table hidden>
+        <thead>
+            <tr>
+                <th scope="col">Código</th>
+                <th scope="col">Producto</th>
+                <th scope="col">Precio (₡)</th>
+                <th scope="col">Existencias</th>
+                <th scope="col">Reservadas</th>
+                <th scope="col">Disponibles</th>
+            </tr>
+        </thead>
+        <tbody></tbody>
+    </table>
+
+    <script>
+        async function cargarInventario() {
+            const estado = document.querySelector("#estado");
+            const tabla = document.querySelector("table");
+            const cuerpo = tabla.querySelector("tbody");
+
+            try {
+                const respuesta = await fetch("/api/inventario/local");
+                if (!respuesta.ok) {
+                    throw new Error(`HTTP ${respuesta.status}`);
+                }
+
+                const productos = await respuesta.json();
+                for (const producto of productos) {
+                    const fila = cuerpo.insertRow();
+                    for (const campo of [
+                        "codigo", "nombre", "precio",
+                        "existencias", "reservado", "disponible"
+                    ]) {
+                        fila.insertCell().textContent = producto[campo];
+                    }
+                }
+
+                tabla.hidden = productos.length === 0;
+                estado.textContent = productos.length === 0
+                    ? "El inventario está vacío."
+                    : `${productos.length} productos en el catálogo.`;
+            } catch {
+                estado.textContent = "No se pudo cargar el inventario.";
+            }
+        }
+
+        cargarInventario();
+    </script>
+</body>
+</html>
