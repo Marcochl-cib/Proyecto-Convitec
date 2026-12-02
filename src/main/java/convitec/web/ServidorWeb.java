@@ -56,7 +56,10 @@ public final class ServidorWeb {
          if (pedidos != null && grafo != null) {
              servidor.createContext("/api/distribucion/recorrido", intercambio -> atender(
                  intercambio, "/api/distribucion/recorrido", "GET",
-                 () -> recorridoDistribucion(pedidos, grafo)));
+                 () -> recorridoDistribucion(pedidos, grafo)));            
+             servidor.createContext("/api/distribucion/entregar", intercambio -> atender(
+                 intercambio, "/api/distribucion/entregar", "POST",
+                 () -> procesarEntregas(pedidos, grafo)));
         }
         if (pedidos != null) {
             WebPedidos.registrar(servidor, pedidos, grafo);
@@ -65,6 +68,53 @@ public final class ServidorWeb {
         System.out.println("ConviTEC disponible en http://127.0.0.1:" + servidor.getAddress().getPort() + "/");
         return servidor;
         
+    }
+    private static String procesarEntregas(GestorPedidos pedidos, GrafoDistribucion grafo) {
+        synchronized (pedidos) {
+            Json.Escritor json = new Json.Escritor();
+            String[] destinos = pedidos.destinosPendientes();
+
+            if (destinos.length == 0) {
+                return json.objeto()
+                        .campo("tipo", "resumen")
+                        .campo("entregados", 0)
+                        .campo("minutosTotales", 0)
+                        .terminar();
+            }
+
+            GrafoDistribucion.Recorrido recorrido =
+                    grafo.planificar(pedidos.sedeLocal(), destinos);
+            long minutosAcumulados = 0;
+            int entregados = 0;
+
+            for (GrafoDistribucion.Camino tramo : recorrido.tramos()) {
+                minutosAcumulados += tramo.minutos();
+                String[] ubicaciones = tramo.ubicaciones();
+                String destino = ubicaciones[ubicaciones.length - 1];
+
+                for (var pedido : pedidos.pendientesHacia(destino)) {
+                    pedidos.marcarEntregado(pedido.id(), minutosAcumulados);
+                    entregados++;
+                    json.objeto()
+                            .campo("tipo", "entrega")
+                            .campo("id", pedido.id())
+                            .campo("destino", destino)
+                            .campo("minutos", minutosAcumulados);
+                }
+            }
+
+            for (String destino : recorrido.destinosInalcanzables()) {
+                json.objeto()
+                        .campo("tipo", "inalcanzable")
+                        .campo("destino", destino);
+            }
+
+            return json.objeto()
+                    .campo("tipo", "resumen")
+                    .campo("entregados", entregados)
+                    .campo("minutosTotales", recorrido.minutosTotales())
+                    .terminar();
+        }
     }
     private static String recorridoDistribucion(GestorPedidos pedidos, GrafoDistribucion grafo) {
         String[] destinos = pedidos.destinosPendientes();
