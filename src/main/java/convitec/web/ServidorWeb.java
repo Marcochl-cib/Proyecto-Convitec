@@ -45,11 +45,41 @@ public final class ServidorWeb {
                 salida.write(pagina);
             }
         });
-              if (inventario != null) {
-                     servidor.createContext("/api/inventario/local",
-                                            intercambio -> responderInventarioLocal(intercambio, inventario));
-              }
+       if (inventario != null) {
+              servidor.createContext("/api/inventario/local",
+                                     intercambio -> responderInventarioLocal(intercambio, inventario));
+        }
+
+        servidor.createContext("/inventario.html", intercambio -> {
+            try {
+                if (!"/inventario.html".equals(intercambio.getRequestURI().getPath())) {
+                    intercambio.sendResponseHeaders(404, -1);
+                    return;
+                }
+                if (!"GET".equals(intercambio.getRequestMethod())) {
+                    intercambio.getResponseHeaders().set("Allow", "GET");
+                    intercambio.sendResponseHeaders(405, -1);
+                    return;
+                }
+
+                try (var archivo = ServidorWeb.class.getResourceAsStream("/web/inventario.html")) {
+                    if (archivo == null) {
+                        intercambio.sendResponseHeaders(404, -1);
+                        return;
+                    }
+
+                    byte[] pagina = archivo.readAllBytes();
+                    intercambio.getResponseHeaders().set("Content-Type", "text/html; charset=UTF-8");
+                    intercambio.sendResponseHeaders(200, pagina.length);
+                    intercambio.getResponseBody().write(pagina);
+                }
+            } finally {
+                intercambio.close();
+            }
+        });
+
         servidor.start();
+              
         System.out.println("ConviTEC disponible en http://127.0.0.1:" + puerto + "/");
         return servidor;
     }
