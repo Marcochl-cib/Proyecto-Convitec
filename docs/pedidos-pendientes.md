@@ -6,6 +6,12 @@ El módulo ya funciona de punta a punta con el inventario (persona 1) y la mensa
 `RedMemoria`. Lo que depende de módulos que todavía no existen quedó detrás de una interfaz o de un método listo para que
 lo llamen. Este documento dice **qué falta, de quién depende y exactamente qué hay que llamar o escribir**.
 
+> **Estado al 1 de diciembre:** Marco resolvió los puntos 1, 2, 3, 5 y 7 (grafo en `convitec.distribucion`,
+> `datos/rutas.json` con los códigos de sede como vértices, `ValidadorRutaGrafo`, entregas en la consola y el gestor creado
+> en `NodoSede`). El punto 4 (`ubicaciones()`) y las vistas de pedidos del punto 8 quedaron hechos en
+> `feature/web-pedidos`. La consola usa el tiempo **acumulado desde la salida** para cada pedido (punto 6); falta que la
+> persona de ventas lo confirme para "peores pedidos".
+
 | # | Pendiente | Depende de | Bloquea |
 |---|---|---|---|
 | 1 | Grafo en el layout de Maven, con paquete | Persona 4 | Validar rutas de verdad |

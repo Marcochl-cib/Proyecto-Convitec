@@ -58,6 +58,9 @@ public final class ServidorWeb {
                  intercambio, "/api/distribucion/recorrido", "GET",
                  () -> recorridoDistribucion(pedidos, grafo)));
         }
+        if (pedidos != null) {
+            WebPedidos.registrar(servidor, pedidos, grafo);
+        }
         servidor.start();
         System.out.println("ConviTEC disponible en http://127.0.0.1:" + servidor.getAddress().getPort() + "/");
         return servidor;
@@ -173,12 +176,13 @@ public final class ServidorWeb {
         return null;
     }
 
-    private interface Respuesta {
+    /** Lo que produce una ruta: el JSON de la respuesta. */
+    interface Respuesta {
         String json() throws IOException;
     }
 
     /** Valida ruta exacta y método; traduce errores de entrada a 400 y de guardado a 500. */
-    private static void atender(HttpExchange intercambio, String ruta, String metodo, Respuesta respuesta)
+    static void atender(HttpExchange intercambio, String ruta, String metodo, Respuesta respuesta)
             throws IOException {
         try {
             if (!ruta.equals(intercambio.getRequestURI().getPath())) {
