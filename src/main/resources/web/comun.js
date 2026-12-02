@@ -7,8 +7,9 @@ const PANTALLAS = [
     ["/entrada.html", "Entrada"],
     ["/pedido-nuevo.html", "Nuevo pedido"],
     ["/pedidos.html", "Pedidos"],
+    ["/distribucion.html", "Entregas"],
 ];
-const PENDIENTES = ["Entregas", "Ventas"];
+const PENDIENTES = ["Ventas"];
 
 // Promesa con {codigo, sedes} de esta sede; la usan las pantallas que la necesiten.
 const sedeActual = fetch("/api/sede")
