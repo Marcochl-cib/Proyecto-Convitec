@@ -69,7 +69,7 @@ public final class ServidorWeb {
         return servidor;
         
     }
-    private static String procesarEntregas(GestorPedidos pedidos, GrafoDistribucion grafo) {
+    public static String procesarEntregas(GestorPedidos pedidos, GrafoDistribucion grafo) {
         synchronized (pedidos) {
             Json.Escritor json = new Json.Escritor();
             String[] destinos = pedidos.destinosPendientes();
