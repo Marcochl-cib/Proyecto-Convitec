@@ -13,6 +13,7 @@
         <h2 id="titulo-recorrido">Recorrido de entrega</h2>
         <div class="herramientas">
             <button id="actualizar" type="button">Actualizar recorrido</button>
+            <button id="entregar" type="button" disabled>Procesar entregas</button>
             <p id="estado" class="nota" role="status"></p>
         </div>
         <p id="resumen" hidden></p>
@@ -33,6 +34,7 @@
 <script src="/comun.js"></script>
 <script>
     const boton = document.querySelector("#actualizar");
+    const botonEntregar = document.querySelector("#entregar");
     const estado = document.querySelector("#estado");
     const resumen = document.querySelector("#resumen");
     const tabla = document.querySelector("#tramos");
@@ -40,6 +42,7 @@
 
     async function cargarRecorrido() {
         boton.disabled = true;
+        botonEntregar.disabled = true;
         estado.textContent = "Calculando recorrido…";
         resumen.hidden = true;
         tabla.hidden = true;
@@ -57,6 +60,7 @@
             const total = datos.find(fila => fila.tipo === "resumen");
             const tramos = datos.filter(fila => fila.tipo === "tramo");
             const sinRuta = datos.filter(fila => fila.tipo === "inalcanzable");
+            botonEntregar.disabled = tramos.length === 0;
 
             for (const tramo of tramos) {
                 const fila = cuerpo.insertRow();
@@ -89,7 +93,41 @@
             boton.disabled = false;
         }
     }
+    async function procesarEntregas() {
+        if (!confirm("¿Querés marcar como entregados los pedidos alcanzables?")) {
+            return;
+        }
 
+        boton.disabled = true;
+        botonEntregar.disabled = true;
+        estado.textContent = "Procesando entregas…";
+
+        let mensaje;
+        try {
+            const respuesta = await fetch("/api/distribucion/entregar", {
+                method: "POST"
+            });
+            if (!respuesta.ok) {
+                throw new Error(`HTTP ${respuesta.status}`);
+            }
+
+            const datos = await respuesta.json();
+            const total = datos.find(fila => fila.tipo === "resumen");
+            const entregas = datos.filter(fila => fila.tipo === "entrega");
+            const ids = entregas.map(fila => fila.id).join(", ");
+
+            mensaje = total.entregados > 0
+                ? `Pedidos entregados: ${ids}. Tiempo total: ${total.minutosTotales} min.`
+                : "No se procesaron entregas.";
+        } catch {
+            mensaje = "No se pudo confirmar el resultado. Revisá el historial de pedidos.";
+        }
+
+        await cargarRecorrido();
+        estado.textContent = [mensaje, estado.textContent].filter(Boolean).join(" ");
+    }
+
+    botonEntregar.addEventListener("click", procesarEntregas);
     boton.addEventListener("click", cargarRecorrido);
     cargarRecorrido();
 </script>
