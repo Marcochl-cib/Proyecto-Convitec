@@ -363,3 +363,62 @@ Los destinos inalcanzables se informan y sus pedidos quedan pendientes.
 |---|---|
 | `GET /api/distribucion/recorrido` | Consulta el recorrido de los pedidos pendientes sin cambiar su estado. Devuelve el tiempo total, los tramos y los destinos inalcanzables. |
 | `POST /api/distribucion/entregar` | Procesa las entregas de los pedidos pendientes con destino alcanzable. Devuelve los pedidos entregados, sus minutos de traslado y el total del recorrido. |
+
+#### Diagrama de clases de Distribución
+
+```mermaid
+classDiagram
+    direction TB
+
+    class NodoSede {
+        -proximaSalida(ahora) ZonedDateTime
+        -programarSalida(programador, pedidos, grafo)
+    }
+
+    class ServidorWeb {
+        -recorridoDistribucion(pedidos, grafo) String
+        +procesarEntregas(pedidos, grafo) String
+    }
+
+    class GrafoDistribucion {
+        +cargar(archivo) GrafoDistribucion
+        +esAlcanzable(origen, destino) boolean
+        +caminoMinimo(origen, destino) Camino
+        +planificar(sede, destinosPendientes) Recorrido
+    }
+
+    class GestorPedidos {
+        +destinosPendientes() String[]
+        +pendientesHacia(destino)
+        +marcarEntregado(id, minutos)
+    }
+
+    class ValidadorRutaGrafo {
+        +esAlcanzable(codigoSede, destino) boolean
+    }
+
+    class ValidadorRuta {
+        <<interface>>
+    }
+
+    class Recorrido {
+        +tramos() Camino[]
+        +destinosInalcanzables() String[]
+        +minutosTotales() long
+    }
+
+    class Camino {
+        +ubicaciones() String[]
+        +minutos() long
+    }
+
+    NodoSede ..> ServidorWeb : ejecuta la salida programada
+    NodoSede ..> GrafoDistribucion : carga las rutas
+    ServidorWeb ..> GrafoDistribucion : planifica el recorrido
+    ServidorWeb ..> GestorPedidos : consulta y actualiza pedidos
+    GestorPedidos ..> ValidadorRuta : valida el destino
+    ValidadorRuta <|.. ValidadorRutaGrafo
+    ValidadorRutaGrafo --> GrafoDistribucion : consulta alcanzabilidad
+    GrafoDistribucion ..> Recorrido : devuelve
+    Recorrido --> "0..*" Camino : tramos
+```
