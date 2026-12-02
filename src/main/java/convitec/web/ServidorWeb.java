@@ -10,11 +10,15 @@ public final class ServidorWeb {
        public static void main(String[] args) throws IOException {
            iniciar(8080);
        }
-
-    public static HttpServer iniciar(int puerto) throws IOException {
-        HttpServer servidor = HttpServer.create(
-            new InetSocketAddress("127.0.0.1", puerto), 0);
-
+       public static HttpServer iniciar(int puerto) throws IOException {
+              return iniciar(puerto, "SJO");
+       }
+       public static HttpServer iniciar(int puerto, String sede) throws IOException {
+              String sedeHtml = sede.replace("&", "&amp;")
+                     .replace("<", "&lt;")
+                     .replace(">", "&gt;");
+              HttpServer servidor = HttpServer.create(
+                     new InetSocketAddress("127.0.0.1", puerto), 0);
         servidor.createContext("/", intercambio -> {
             byte[] pagina = """
                     <!doctype html>
@@ -25,11 +29,10 @@ public final class ServidorWeb {
                     </head>
                     <body>
                         <h1>ConviTEC</h1>
-                        <p>Sede SJO</p>
+                        <p>Sede %s</p>
                     </body>
                     </html>
-                    """.getBytes(StandardCharsets.UTF_8);
-
+                   """.formatted(sedeHtml).getBytes(StandardCharsets.UTF_8);
             intercambio.getResponseHeaders().set(
                     "Content-Type", "text/html; charset=UTF-8");
             intercambio.sendResponseHeaders(200, pagina.length);
