@@ -62,7 +62,7 @@ public final class NodoSede {
                 default -> 8080;
             };
             
-            HttpServer servidorWeb = ServidorWeb.iniciar(puertoWeb, config.sede(), inventario);
+            HttpServer servidorWeb = ServidorWeb.iniciar(puertoWeb, config.sede(), inventario, pedidos, grafo);
             try {
                 new ConsolaSede(inventario, servicio,
                         new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8)),
