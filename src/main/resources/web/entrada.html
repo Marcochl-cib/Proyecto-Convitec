@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="es">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Entrada de existencias | ConviTEC</title>
+    <link rel="stylesheet" href="/estilos.css">
+</head>
+<body>
+<main>
+    <h1>Entrada de existencias</h1>
+    <form class="tarjeta" id="formulario" style="max-width:460px" novalidate>
+        <label for="codigo">Producto</label>
+        <select id="codigo" name="codigo" style="width:100%;margin-bottom:12px">
+            <option value="">Elige un producto</option>
+        </select>
+        <label for="cantidad">Unidades que llegaron</label>
+        <input id="cantidad" name="cantidad" type="number" min="1" step="1" placeholder="12"
+               style="width:100%;box-sizing:border-box;margin-bottom:12px">
+        <button type="submit">Registrar entrada</button>
+        <p class="mensaje" id="mensaje" role="status"></p>
+    </form>
+</main>
+<script src="/comun.js"></script>
+<script>
+    // GET  /api/inventario/local   → productos para el selector
+    // POST /api/inventario/entrada  codigo=...&cantidad=... → 200 [{codigo, disponible}] | 400/500 [{error}]
+    const formulario = document.querySelector("#formulario");
+    const codigo = document.querySelector("#codigo");
+    const cantidad = document.querySelector("#cantidad");
+    const mensaje = document.querySelector("#mensaje");
+
+    function avisar(texto, tipo) {
+        mensaje.textContent = texto;
+        mensaje.className = "mensaje " + tipo;
+    }
+
+    async function cargarProductos() {
+        const elegido = codigo.value;
+        const r = await fetch("/api/inventario/local");
+        if (!r.ok) throw new Error("HTTP " + r.status);
+        codigo.length = 1;
+        for (const p of await r.json()) {
+            codigo.add(new Option(p.codigo + " · " + p.nombre + " (disponible " + p.disponible + ")",
+                p.codigo, false, p.codigo === elegido));
+        }
+    }
+
+    formulario.addEventListener("submit", async evento => {
+        evento.preventDefault();
+        const n = Number(cantidad.value);
+        if (!codigo.value) return avisar("Elige un producto.", "error");
+        if (!Number.isInteger(n) || n <= 0) return avisar("La cantidad debe ser un número entero mayor que 0.", "error");
+        try {
+            const r = await fetch("/api/inventario/entrada", { method: "POST", body: new URLSearchParams(new FormData(formulario)) });
+            const datos = await r.json();
+            if (!r.ok) return avisar(datos[0].error, "error");
+            const sede = await sedeActual;
+            avisar("Entrada registrada. Disponible de " + datos[0].codigo + " en " + sede.codigo + ": "
+                + datos[0].disponible + ". Se avisó a las otras sedes.", "ok");
+            cantidad.value = "";
+            await cargarProductos();
+        } catch {
+            avisar("No se pudo conectar con la sede. Intenta de nuevo.", "error");
+        }
+    });
+    for (const campo of [codigo, cantidad]) campo.addEventListener("input", () => avisar("", ""));
+    cargarProductos().catch(() => avisar("No se pudieron cargar los productos.", "error"));
+</script>
+</body>
+</html>

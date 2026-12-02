@@ -20,6 +20,8 @@ pom.xml                          dependencias compartidas del equipo
 src/main/java/convitec/inventario/   catálogo e inventario de una sede
 src/main/java/convitec/mensajeria/   mensajería entre sedes con RabbitMQ
 src/main/java/convitec/pedidos/      registro de pedidos, pendientes e historial de una sede
+src/main/java/convitec/web/          servidor HTTP de la sede (pantallas + API JSON)
+src/main/resources/web/          pantallas web (.html), estilos.css y comun.js
 src/test/java/convitec/                pruebas JUnit 5
 datos/productos-semilla.json     catálogo inicial de productos
 datos/<SEDE>/                    archivos locales de cada sede (no se versionan)
@@ -295,3 +297,42 @@ System.out.println(r.mensaje());           // "Pedido SJO-000001 aceptado: ..." 
 
 La validación de rutas usa `ValidadorRutaPendiente` (acepta todo) hasta que el grafo de distribución se pueda usar
 desde Maven. Ver [docs/pedidos-pendientes.md](docs/pedidos-pendientes.md).
+
+## Interfaz web (`convitec.web`)
+
+Cada sede abre su propia interfaz al arrancar (`NodoSede`), solo en `127.0.0.1`:
+
+| Sede | URL |
+|---|---|
+| SJO | <http://127.0.0.1:8080/> |
+| ALA | <http://127.0.0.1:8081/> |
+| LIB | <http://127.0.0.1:8082/> |
+| LIM | <http://127.0.0.1:8083/> |
+
+`ServidorWeb` sirve cada archivo de `src/main/resources/web/` en `/<archivo>` (`/` es `index.html`) y la API JSON. Todas
+las respuestas JSON son un arreglo de objetos planos (el formato de `convitec.inventario.Json`).
+
+### Rutas HTTP por pantalla
+
+| Pantalla | Página | API que usa | Recibe | Devuelve |
+|---|---|---|---|---|
+| Todas (barra superior) | — | `GET /api/sede` | — | `[{codigo, sedes}]`, `sedes` = `"LIB,ALA,SJO,LIM"` |
+| Inicio | `GET /` | — | — | menú de pantallas |
+| Inventario local | `GET /inventario.html` | `GET /api/inventario/local` | — | `[{codigo, nombre, categoria, precio, existencias, reservado, disponible}]` |
+| Catálogo global | `GET /catalogo.html` | `GET /api/catalogo` (cada 5 s) | — | `[{codigo, nombre, descripcion, categoria, precio, LIB, ALA, SJO, LIM, total}]`: un campo por código de sede con su disponible |
+| Entrada de existencias | `GET /entrada.html` | `POST /api/inventario/entrada` | formulario `codigo=BEB-001&cantidad=5` | `200 [{codigo, disponible}]` · `400 [{error}]` código inexistente, cantidad no entera o ≤ 0 · `500 [{error}]` no se pudo guardar |
+
+- Método equivocado → `405` con encabezado `Allow`; ruta o archivo inexistente → `404`.
+- La entrada llama a `Inventario.entradaExistencias`; la mensajería difunde el `SYNC` sola, así que el catálogo de las
+  demás sedes lo muestra en su siguiente refresco.
+- Los precios y cantidades son enteros (colones y unidades).
+
+### Agregar una pantalla
+
+1. Crear `src/main/resources/web/<nombre>.html` (nombre en minúsculas, letras, números y guiones), con
+   `<link rel="stylesheet" href="/estilos.css">` y `<script src="/comun.js"></script>` al final del `<body>`.
+2. Sumar su enlace a `PANTALLAS` en `comun.js` para que aparezca en la barra.
+3. Si necesita datos, agregar su ruta en `ServidorWeb.iniciar` con `atender(intercambio, ruta, método, ...)`, que ya
+   valida ruta y método y convierte `IllegalArgumentException` en `400`. Documentarla en la tabla de arriba.
+
+`comun.js` también expone `sedeActual` (promesa con `{codigo, sedes}`), `colones(monto)` y `celda(fila, texto, clase)`.
