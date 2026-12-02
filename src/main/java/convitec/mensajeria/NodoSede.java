@@ -61,8 +61,8 @@ public final class NodoSede {
                 case "LIM" -> 8083;
                 default -> 8080;
             };
-
-            HttpServer servidorWeb = ServidorWeb.iniciar(puertoWeb);
+            
+            HttpServer servidorWeb = ServidorWeb.iniciar(puertoWeb, config.sede());
             try {
                 new ConsolaSede(inventario, servicio,
                         new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8)),
