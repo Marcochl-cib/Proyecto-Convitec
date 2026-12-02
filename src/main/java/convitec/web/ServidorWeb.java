@@ -1,92 +1,178 @@
 package convitec.web;
 
-import com.sun.net.httpserver.HttpServer;
-import java.io.IOException;
-import java.net.InetSocketAddress;
-import java.nio.charset.StandardCharsets;
-import convitec.inventario.Inventario;
 import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpServer;
+import convitec.inventario.DisponibilidadGlobal;
+import convitec.inventario.Inventario;
 import convitec.inventario.Json;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.UncheckedIOException;
+import java.net.InetSocketAddress;
+import java.net.URLDecoder;
+import java.nio.charset.StandardCharsets;
 
+/**
+ * Interfaz web de una sede. Sirve las pantallas de src/main/resources/web y la API JSON que usan.
+ * Cada pantalla es un archivo .html en esa carpeta; para agregar una basta con crear el archivo.
+ */
 public final class ServidorWeb {
-       public static void main(String[] args) throws IOException {
-              iniciar(8080, "SJO");
-       }
-       public static HttpServer iniciar(int puerto, String sede) throws IOException {
-              return iniciar(puerto, sede, null);
-       }
-       public static HttpServer iniciar(int puerto, String sede, Inventario inventario)
-       throws IOException {
-       
-              String sedeHtml = sede.replace("&", "&amp;")
-                     .replace("<", "&lt;")
-                     .replace(">", "&gt;");
-              HttpServer servidor = HttpServer.create(
-                     new InetSocketAddress("127.0.0.1", puerto), 0);
-        servidor.createContext("/", intercambio -> {
-            byte[] pagina = """
-                    <!doctype html>
-                    <html lang="es">
-                    <head>
-                        <meta charset="utf-8">
-                        <title>ConviTEC</title>
-                    </head>
-                    <body>
-                        <h1>ConviTEC</h1>
-                        <p>Sede %s</p>
-                    </body>
-                    </html>
-                   """.formatted(sedeHtml).getBytes(StandardCharsets.UTF_8);
-            intercambio.getResponseHeaders().set(
-                    "Content-Type", "text/html; charset=UTF-8");
-            intercambio.sendResponseHeaders(200, pagina.length);
 
-            try (var salida = intercambio.getResponseBody()) {
-                salida.write(pagina);
-            }
-        });
-       if (inventario != null) {
-              servidor.createContext("/api/inventario/local",
-                                     intercambio -> responderInventarioLocal(intercambio, inventario));
+    private static final int MAXIMO_CUERPO = 4096;
+
+    private ServidorWeb() {
+    }
+
+    public static void main(String[] args) throws IOException {
+        iniciar(8080, "SJO");
+    }
+
+    public static HttpServer iniciar(int puerto, String sede) throws IOException {
+        return iniciar(puerto, sede, null);
+    }
+
+    public static HttpServer iniciar(int puerto, String sede, Inventario inventario) throws IOException {
+        HttpServer servidor = HttpServer.create(new InetSocketAddress("127.0.0.1", puerto), 0);
+        servidor.createContext("/", ServidorWeb::responderArchivo);
+        servidor.createContext("/api/sede", intercambio -> atender(intercambio, "/api/sede", "GET",
+                () -> new Json.Escritor().objeto().campo("codigo", sede)
+                        .campo("sedes", inventario == null ? sede : String.join(",", inventario.sedes()))
+                        .terminar()));
+        if (inventario != null) {
+            servidor.createContext("/api/inventario/local", intercambio -> atender(intercambio,
+                    "/api/inventario/local", "GET", () -> inventarioLocal(inventario)));
+            servidor.createContext("/api/catalogo", intercambio -> atender(intercambio,
+                    "/api/catalogo", "GET", () -> catalogoGlobal(inventario)));
+            servidor.createContext("/api/inventario/entrada", intercambio -> atender(intercambio,
+                    "/api/inventario/entrada", "POST", () -> registrarEntrada(intercambio, inventario)));
         }
-
-        servidor.createContext("/inventario.html", intercambio -> {
-            try {
-                if (!"/inventario.html".equals(intercambio.getRequestURI().getPath())) {
-                    intercambio.sendResponseHeaders(404, -1);
-                    return;
-                }
-                if (!"GET".equals(intercambio.getRequestMethod())) {
-                    intercambio.getResponseHeaders().set("Allow", "GET");
-                    intercambio.sendResponseHeaders(405, -1);
-                    return;
-                }
-
-                try (var archivo = ServidorWeb.class.getResourceAsStream("/web/inventario.html")) {
-                    if (archivo == null) {
-                        intercambio.sendResponseHeaders(404, -1);
-                        return;
-                    }
-
-                    byte[] pagina = archivo.readAllBytes();
-                    intercambio.getResponseHeaders().set("Content-Type", "text/html; charset=UTF-8");
-                    intercambio.sendResponseHeaders(200, pagina.length);
-                    intercambio.getResponseBody().write(pagina);
-                }
-            } finally {
-                intercambio.close();
-            }
-        });
-
         servidor.start();
-              
-        System.out.println("ConviTEC disponible en http://127.0.0.1:" + puerto + "/");
+        System.out.println("ConviTEC disponible en http://127.0.0.1:" + servidor.getAddress().getPort() + "/");
         return servidor;
     }
-       private static void responderInventarioLocal(HttpExchange intercambio, Inventario inventario)
+
+    /** GET /api/inventario/local: una fila por producto con las existencias de esta sede. */
+    private static String inventarioLocal(Inventario inventario) {
+        Json.Escritor json = new Json.Escritor();
+        for (var fila : inventario.consultarLocal()) {
+            var producto = fila.producto();
+            json.objeto()
+                    .campo("codigo", producto.codigo())
+                    .campo("nombre", producto.nombre())
+                    .campo("categoria", producto.categoria())
+                    .campo("precio", producto.precio())
+                    .campo("existencias", fila.existencias())
+                    .campo("reservado", fila.reservado())
+                    .campo("disponible", fila.disponible());
+        }
+        return json.terminar();
+    }
+
+    /** GET /api/catalogo: un campo por código de sede con su disponible, más el total. */
+    private static String catalogoGlobal(Inventario inventario) {
+        Json.Escritor json = new Json.Escritor();
+        for (DisponibilidadGlobal fila : inventario.consultarGlobal()) {
+            var producto = fila.producto();
+            json.objeto()
+                    .campo("codigo", producto.codigo())
+                    .campo("nombre", producto.nombre())
+                    .campo("descripcion", producto.descripcion())
+                    .campo("categoria", producto.categoria())
+                    .campo("precio", producto.precio());
+            String[] sedes = fila.sedes();
+            int[] porSede = fila.porSede();
+            for (int i = 0; i < sedes.length; i++) {
+                json.campo(sedes[i], porSede[i]);
+            }
+            json.campo("total", fila.total());
+        }
+        return json.terminar();
+    }
+
+    /** POST /api/inventario/entrada con codigo=...&cantidad=... (formulario). La mensajería difunde el cambio. */
+    private static String registrarEntrada(HttpExchange intercambio, Inventario inventario) throws IOException {
+        byte[] cuerpo = intercambio.getRequestBody().readNBytes(MAXIMO_CUERPO + 1);
+        if (cuerpo.length > MAXIMO_CUERPO) {
+            throw new IllegalArgumentException("La solicitud es demasiado grande");
+        }
+        String formulario = new String(cuerpo, StandardCharsets.UTF_8);
+        String codigo = campoFormulario(formulario, "codigo");
+        String textoCantidad = campoFormulario(formulario, "cantidad");
+        if (codigo == null || codigo.isBlank()) {
+            throw new IllegalArgumentException("Elige un producto");
+        }
+        int cantidad;
+        try {
+            cantidad = Integer.parseInt(textoCantidad == null ? "" : textoCantidad.strip());
+        } catch (NumberFormatException e) {
+            throw new IllegalArgumentException("La cantidad debe ser un número entero mayor que 0");
+        }
+        codigo = codigo.strip();
+        inventario.entradaExistencias(codigo, cantidad);
+        return new Json.Escritor().objeto()
+                .campo("codigo", codigo)
+                .campo("disponible", inventario.disponibleLocal(codigo))
+                .terminar();
+    }
+
+    /** Valor de un campo de un formulario x-www-form-urlencoded, o null si no viene. */
+    static String campoFormulario(String formulario, String nombre) {
+        for (String par : formulario.split("&")) {
+            int igual = par.indexOf('=');
+            String clave = URLDecoder.decode(igual < 0 ? par : par.substring(0, igual), StandardCharsets.UTF_8);
+            if (clave.equals(nombre)) {
+                return igual < 0 ? "" : URLDecoder.decode(par.substring(igual + 1), StandardCharsets.UTF_8);
+            }
+        }
+        return null;
+    }
+
+    private interface Respuesta {
+        String json() throws IOException;
+    }
+
+    /** Valida ruta exacta y método; traduce errores de entrada a 400 y de guardado a 500. */
+    private static void atender(HttpExchange intercambio, String ruta, String metodo, Respuesta respuesta)
             throws IOException {
         try {
-            if (!"/api/inventario/local".equals(intercambio.getRequestURI().getPath())) {
+            if (!ruta.equals(intercambio.getRequestURI().getPath())) {
+                intercambio.sendResponseHeaders(404, -1);
+                return;
+            }
+            if (!metodo.equals(intercambio.getRequestMethod())) {
+                intercambio.getResponseHeaders().set("Allow", metodo);
+                intercambio.sendResponseHeaders(405, -1);
+                return;
+            }
+            int estado = 200;
+            String json;
+            try {
+                json = respuesta.json();
+            } catch (IllegalArgumentException | IllegalStateException e) {
+                estado = 400;
+                json = error(e.getMessage());
+            } catch (UncheckedIOException e) {
+                estado = 500;
+                json = error("No se pudo guardar el cambio. Intenta de nuevo.");
+            }
+            enviar(intercambio, estado, "application/json; charset=UTF-8",
+                    json.getBytes(StandardCharsets.UTF_8));
+        } finally {
+            intercambio.close();
+        }
+    }
+
+    private static String error(String mensaje) {
+        return new Json.Escritor().objeto().campo("error", mensaje == null ? "Solicitud inválida" : mensaje)
+                .terminar();
+    }
+
+    /** Sirve /web/<archivo> del classpath. "/" es index.html. Solo nombres simples: no se puede salir de /web. */
+    private static void responderArchivo(HttpExchange intercambio) throws IOException {
+        try {
+            String ruta = intercambio.getRequestURI().getPath();
+            String nombre = "/".equals(ruta) ? "index.html" : ruta.substring(1);
+            if (!nombre.matches("[a-z0-9-]+\\.(html|css|js)")) {
                 intercambio.sendResponseHeaders(404, -1);
                 return;
             }
@@ -95,25 +181,33 @@ public final class ServidorWeb {
                 intercambio.sendResponseHeaders(405, -1);
                 return;
             }
-
-            Json.Escritor json = new Json.Escritor();
-            for (var fila : inventario.consultarLocal()) {
-                var producto = fila.producto();
-                json.objeto()
-                        .campo("codigo", producto.codigo())
-                        .campo("nombre", producto.nombre())
-                        .campo("precio", producto.precio())
-                        .campo("existencias", fila.existencias())
-                        .campo("reservado", fila.reservado())
-                        .campo("disponible", fila.disponible());
+            try (InputStream archivo = ServidorWeb.class.getResourceAsStream("/web/" + nombre)) {
+                if (archivo == null) {
+                    intercambio.sendResponseHeaders(404, -1);
+                    return;
+                }
+                enviar(intercambio, 200, tipo(nombre), archivo.readAllBytes());
             }
-
-            byte[] respuesta = json.terminar().getBytes(StandardCharsets.UTF_8);
-            intercambio.getResponseHeaders().set("Content-Type", "application/json; charset=UTF-8");
-            intercambio.sendResponseHeaders(200, respuesta.length);
-            intercambio.getResponseBody().write(respuesta);
         } finally {
             intercambio.close();
         }
+    }
+
+    private static String tipo(String nombre) {
+        if (nombre.endsWith(".css")) {
+            return "text/css; charset=UTF-8";
+        }
+        if (nombre.endsWith(".js")) {
+            return "text/javascript; charset=UTF-8";
+        }
+        return "text/html; charset=UTF-8";
+    }
+
+    private static void enviar(HttpExchange intercambio, int estado, String tipo, byte[] contenido)
+            throws IOException {
+        intercambio.getResponseHeaders().set("Content-Type", tipo);
+        intercambio.getResponseHeaders().set("Cache-Control", "no-store");
+        intercambio.sendResponseHeaders(estado, contenido.length);
+        intercambio.getResponseBody().write(contenido);
     }
 }
