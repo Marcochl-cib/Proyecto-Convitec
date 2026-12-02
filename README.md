@@ -295,8 +295,11 @@ System.out.println(r.mensaje());           // "Pedido SJO-000001 aceptado: ..." 
 
 ### Pendiente
 
-La validación de rutas usa `ValidadorRutaPendiente` (acepta todo) hasta que el grafo de distribución se pueda usar
-desde Maven. Ver [docs/pedidos-pendientes.md](docs/pedidos-pendientes.md).
+- [ ] Integrar el módulo de Ventas y estadísticas. Debe mostrar el historial de ventas por sede, el producto estrella por ingresos y los pedidos entregados con menor rendimiento.
+- [ ] Probar las cuatro sedes en al menos dos computadoras conectadas. Verificar la sincronización del inventario, el registro de pedidos entre sedes y su entrega.
+- [ ] Verificar las salidas automáticas a las 11:00 a. m. y a las 3:00 p. m. con la configuración real.
+- [ ] Completar el diagrama UML del sistema e incluir las clases y relaciones de Distribución.
+- [ ] Completar el documento de diseño con los apartados DI1–DI4.
 
 ## Interfaz web (`convitec.web`)
 
@@ -342,3 +345,21 @@ las respuestas JSON son un arreglo de objetos planos (el formato de `convitec.in
    valida ruta y método y convierte `IllegalArgumentException` en `400`. Documentarla en la tabla de arriba.
 
 `comun.js` también expone `sedeActual` (promesa con `{codigo, sedes}`), `colones(monto)` y `celda(fila, texto, clase)`.
+
+### Distribución y entregas
+
+- **Entregas** (`/distribucion.html`) muestra la próxima parada, el camino y el tiempo total del recorrido para los pedidos pendientes de la sede.
+- **Procesar entregas** permite marcar como entregados los pedidos con una ruta alcanzable. El historial registra la fecha de entrega y los minutos de traslado.
+- Cada sede en ejecución programa salidas a las **11:00 a. m.** y a las **3:00 p. m.**, hora de Costa Rica.
+
+La prueba automática se hizo en SJO con un intervalo temporal de tres minutos. El pedido `SJO-000001` a Cartago pasó de Pendiente a Entregado sin pulsar el botón y registró 45 minutos de traslado.
+
+El grafo de distribución se carga desde `datos/rutas.json`.
+Los pesos de las conexiones representan minutos de traslado. 
+`GrafoDistribucion`usa Dijkstra para calcular los caminos de menor tiempo entre ubicaciones.
+Los destinos inalcanzables se informan y sus pedidos quedan pendientes.
+
+| Método y ruta | Qué hace |
+|---|---|
+| `GET /api/distribucion/recorrido` | Consulta el recorrido de los pedidos pendientes sin cambiar su estado. Devuelve el tiempo total, los tramos y los destinos inalcanzables. |
+| `POST /api/distribucion/entregar` | Procesa las entregas de los pedidos pendientes con destino alcanzable. Devuelve los pedidos entregados, sus minutos de traslado y el total del recorrido. |
