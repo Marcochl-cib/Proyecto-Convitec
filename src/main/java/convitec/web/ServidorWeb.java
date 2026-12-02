@@ -11,6 +11,8 @@ import java.io.UncheckedIOException;
 import java.net.InetSocketAddress;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
+import convitec.distribucion.GrafoDistribucion;
+import convitec.pedidos.GestorPedidos;
 
 /**
  * Interfaz web de una sede. Sirve las pantallas de src/main/resources/web y la API JSON que usan.
@@ -30,8 +32,13 @@ public final class ServidorWeb {
     public static HttpServer iniciar(int puerto, String sede) throws IOException {
         return iniciar(puerto, sede, null);
     }
+    public static HttpServer iniciar(int puerto, String sede, Inventario inventario)
+            throws IOException {
+        return iniciar(puerto, sede, inventario, null, null);
+    }
 
-    public static HttpServer iniciar(int puerto, String sede, Inventario inventario) throws IOException {
+    public static HttpServer iniciar(int puerto, String sede, Inventario inventario,
+            GestorPedidos pedidos, GrafoDistribucion grafo) throws IOException {
         HttpServer servidor = HttpServer.create(new InetSocketAddress("127.0.0.1", puerto), 0);
         servidor.createContext("/", ServidorWeb::responderArchivo);
         servidor.createContext("/api/sede", intercambio -> atender(intercambio, "/api/sede", "GET",
@@ -46,9 +53,48 @@ public final class ServidorWeb {
             servidor.createContext("/api/inventario/entrada", intercambio -> atender(intercambio,
                     "/api/inventario/entrada", "POST", () -> registrarEntrada(intercambio, inventario)));
         }
+         if (pedidos != null && grafo != null) {
+             servidor.createContext("/api/distribucion/recorrido", intercambio -> atender(
+                 intercambio, "/api/distribucion/recorrido", "GET",
+                 () -> recorridoDistribucion(pedidos, grafo)));
+        }
         servidor.start();
         System.out.println("ConviTEC disponible en http://127.0.0.1:" + servidor.getAddress().getPort() + "/");
         return servidor;
+        
+    }
+    private static String recorridoDistribucion(GestorPedidos pedidos, GrafoDistribucion grafo) {
+        String[] destinos = pedidos.destinosPendientes();
+        Json.Escritor json = new Json.Escritor();
+        if (destinos.length == 0) {
+            return json.objeto()
+                    .campo("tipo", "resumen")
+                    .campo("minutosTotales", 0)
+                    .terminar();
+        }
+
+        GrafoDistribucion.Recorrido recorrido = grafo.planificar(pedidos.sedeLocal(), destinos);
+
+        json.objeto()
+                .campo("tipo", "resumen")
+                .campo("minutosTotales", recorrido.minutosTotales());
+
+        for (GrafoDistribucion.Camino tramo : recorrido.tramos()) {
+            String[] ubicaciones = tramo.ubicaciones();
+            json.objeto()
+                    .campo("tipo", "tramo")
+                    .campo("destino", ubicaciones[ubicaciones.length - 1])
+                    .campo("camino", String.join(" → ", ubicaciones))
+                    .campo("minutos", tramo.minutos());
+        }
+
+        for (String destino : recorrido.destinosInalcanzables()) {
+            json.objeto()
+                    .campo("tipo", "inalcanzable")
+                    .campo("destino", destino);
+        }
+
+        return json.terminar();
     }
 
     /** GET /api/inventario/local: una fila por producto con las existencias de esta sede. */
