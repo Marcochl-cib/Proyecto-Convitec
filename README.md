@@ -321,8 +321,14 @@ las respuestas JSON son un arreglo de objetos planos (el formato de `convitec.in
 | Inventario local | `GET /inventario.html` | `GET /api/inventario/local` | — | `[{codigo, nombre, categoria, precio, existencias, reservado, disponible}]` |
 | Catálogo global | `GET /catalogo.html` | `GET /api/catalogo` (cada 5 s) | — | `[{codigo, nombre, descripcion, categoria, precio, LIB, ALA, SJO, LIM, total}]`: un campo por código de sede con su disponible |
 | Entrada de existencias | `GET /entrada.html` | `POST /api/inventario/entrada` | formulario `codigo=BEB-001&cantidad=5` | `200 [{codigo, disponible}]` · `400 [{error}]` código inexistente, cantidad no entera o ≤ 0 · `500 [{error}]` no se pudo guardar |
+| Nuevo pedido | `GET /pedido-nuevo.html` | `GET /api/catalogo` · `GET /api/pedidos/destinos` · `POST /api/pedidos` | formulario `destino=Cartago&codigo=BEB-001&cantidad=3&codigo=SNK-002&cantidad=1` (un par `codigo`/`cantidad` por producto, en orden) | destinos: `[{nombre, alcanzable, sede}]` · registro: `200 [{aceptado, id, estado, monto, sedes, mensaje}]` (aceptado o rechazado con su motivo) · `400 [{error}]` sin destino o productos, cantidad no entera o ≤ 0, producto inexistente · `500 [{error}]` no se pudo guardar |
+| Pedidos (pendientes e historial) | `GET /pedidos.html` (`#pendientes` o `#historial`) | `GET /api/pedidos[?estado=PENDIENTE\|ENTREGADO\|RECHAZADO]` (cada 5 s) · `GET /api/pedidos/detalle?id=SJO-000001` | — | `[{id, fecha, destino, estado, monto, unidades, productos, sedes, motivo, fechaEntrega, minutos}]` en orden de registro · detalle: `[{codigo, nombre, cantidad, precio, subtotal, sede}]` · `400 [{error}]` estado o pedido desconocido |
 
 - Método equivocado → `405` con encabezado `Allow`; ruta o archivo inexistente → `404`.
+- Las rutas de pedidos están en `WebPedidos` (no en `ServidorWeb`), para que cada módulo agregue las suyas en su propio
+  archivo sin conflictos de Git. `ServidorWeb.iniciar` solo llama a `WebPedidos.registrar(...)`.
+- En los destinos aparecen también los que no tienen ruta desde la sede (`alcanzable = 0`): elegirlos muestra el rechazo
+  con la liberación de reservas que pide el enunciado.
 - La entrada llama a `Inventario.entradaExistencias`; la mensajería difunde el `SYNC` sola, así que el catálogo de las
   demás sedes lo muestra en su siguiente refresco.
 - Los precios y cantidades son enteros (colones y unidades).
