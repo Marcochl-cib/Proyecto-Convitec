@@ -87,7 +87,8 @@ public final class NodoSede {
         }
     }
     
-    private static ZonedDateTime proximaSalida(ZonedDateTime ahora) {
+    /** Próxima salida de distribución (11:00 a. m. o 3:00 p. m.) estrictamente después de {@code ahora}. */
+    static ZonedDateTime proximaSalida(ZonedDateTime ahora) {
         ZonedDateTime salidaManana = ahora.with(LocalTime.of(11, 0));
         ZonedDateTime salidaTarde = ahora.with(LocalTime.of(15, 0));
 
