@@ -73,6 +73,7 @@
             }
 
             const datos = await respuesta.json();
+            const total = datos.find(fila => fila.tipo === "resumen");
             const salida = document.querySelector("#proxima-salida");
             salida.hidden = !total?.proximaSalida;
             if (total?.proximaSalida) {
@@ -83,7 +84,7 @@
                 });
                 salida.textContent = `Próxima salida: ${fecha}`;
 }
-            const total = datos.find(fila => fila.tipo === "resumen");
+            
             const tramos = datos.filter(fila => fila.tipo === "tramo");
             const sinRuta = datos.filter(fila => fila.tipo === "inalcanzable");
             botonEntregar.disabled = tramos.length === 0;
