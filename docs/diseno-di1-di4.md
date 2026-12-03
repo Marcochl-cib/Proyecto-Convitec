@@ -305,6 +305,7 @@ trabajo (reenvía confirmaciones o libera reservas), de modo que ninguna reserva
 | RNF-10 | `PersistenciaPedidosTest`, `PersistenciaInventarioTest`: guardar, reiniciar y recuperar; recuperación de pedidos interrumpidos. |
 | RF-01, RF-02, RF-03, RNF-05 | `InventarioGlobalTest`, `InventarioTest`, `ReservasTest`, `ArbolAVLTest`. |
 | RNF-06 (validación de rutas) | `ValidadorRutaGrafoTest`. |
+| RF-10 | `NodoSedeSalidasTest`: antes de las 11:00, entre las 11:00 y las 15:00, después de las 15:00, justo en cada hora, cambio de día y de año. |
 | RF-11, RF-12, RF-13 | `EstadisticasVentasTest` (10) y `WebVentasTest` (8): producto estrella por ingresos aunque venda menos unidades, empates, rendimiento con traslado de 0 minutos, cantidad inválida. |
 | RF-14, RNF-02 | `ServidorWebTest`, `WebPedidosTest`, `WebVentasTest`: rutas, métodos y códigos de respuesta (200, 400, 404, 405, 500). |
 
@@ -316,17 +317,16 @@ inalcanzables (pedido rechazado con liberación de reservas).
 
 - Con dos sedes en la misma computadora, SJO registró un pedido con ALA como sede proveedora: el inventario de
   ALA bajó de 5 a 3 unidades y quedó con 0 reservadas.
-- Con dos terminales (LIB y SJO), un cambio de inventario en una sede apareció en el catálogo de la otra.
+- Con dos sedes en terminales separadas (LIB y SJO) se probó la comunicación por mensajes entre ellas.
 - Un destino inalcanzable provocó el rechazo del pedido y la liberación de sus reservas.
-- En SJO, con la salida programada ajustada a tres minutos para la prueba, el pedido `SJO-000001` a Cartago pasó
-  de Pendiente a Entregado sin pulsar el botón y registró 45 minutos de traslado.
+- Por consola, un pedido de SJO a Cartago se marcó como entregado en 45 minutos y salió de la lista de pendientes.
 
 ### 6.3 Resumen frente a los requerimientos
 
 | Requerimientos | Estado |
 |---|---|
 | RF-01 a RF-09, RF-11 a RF-14 | Validados con pruebas automatizadas y pruebas manuales. |
-| RF-10 (salidas a las 11:00 y 15:00) | Validado con un intervalo de prueba de 3 minutos; falta verificarlo con la hora real. |
+| RF-10 (salidas a las 11:00 y 15:00) | El cálculo de la próxima salida se valida con pruebas unitarias (`NodoSedeSalidasTest`); **pendiente** observar una salida real a esa hora. |
 | RNF-01 a RNF-07, RNF-09 a RNF-14 | Validados. |
 | RNF-08 (varias computadoras) | Validado con varias sedes en una computadora; **pendiente** la prueba en al menos dos computadoras, incluida Liberia. |
 | RNS-01 a RNS-05 | Atendidos en el diseño (sección 5.6). RNS-01 con la prueba entre computadoras todavía pendiente. |
