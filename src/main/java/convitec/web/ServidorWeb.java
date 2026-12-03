@@ -66,6 +66,9 @@ public final class ServidorWeb {
              servidor.createContext("/api/distribucion/entregar", intercambio -> atender(
                  intercambio, "/api/distribucion/entregar", "POST",
                  () -> procesarEntregas(pedidos, grafo)));
+             servidor.createContext("/api/distribucion/historial", intercambio -> atender(
+                 intercambio, "/api/distribucion/historial", "GET",
+                 () -> historialRecorridos(pedidos)));
         }
         if (pedidos != null) {
             WebPedidos.registrar(servidor, pedidos, grafo);
@@ -341,6 +344,41 @@ public final class ServidorWeb {
         } catch (IOException error) {
             System.err.println("No se pudo guardar el historial del recorrido: "
                     + error.getMessage());
+        }
+    }
+    private static String historialRecorridos(GestorPedidos pedidos) {
+        synchronized (pedidos) {
+            Path carpetaDatos = pedidos.carpetaDatos();
+            if (carpetaDatos == null) {
+                return "[]";
+            }
+
+            Path carpeta = carpetaDatos.resolve("recorridos");
+            if (!Files.exists(carpeta)) {
+                return "[]";
+            }
+
+            StringBuilder historial = new StringBuilder("[");
+            boolean primero = true;
+
+            try (var archivos = Files.newDirectoryStream(carpeta, "*.json")) {
+                for (Path archivo : archivos) {
+                    if (!Files.isRegularFile(archivo)) {
+                        continue;
+                    }
+
+                    String recorrido = Files.readString(archivo);
+                    if (!primero) {
+                        historial.append(',');
+                    }
+                    historial.append(recorrido);
+                    primero = false;
+                }
+            } catch (IOException error) {
+                throw new UncheckedIOException(error);
+            }
+
+            return historial.append(']').toString();
         }
     }
 }
