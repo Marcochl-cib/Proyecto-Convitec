@@ -158,10 +158,21 @@ public final class ServidorWeb {
 
         for (GrafoDistribucion.Camino tramo : recorrido.tramos()) {
             String[] ubicaciones = tramo.ubicaciones();
+            String destino = ubicaciones[ubicaciones.length - 1];
+
+            StringBuilder ids = new StringBuilder();
+            for (var pedido : pedidos.pendientesHacia(destino)) {
+                if (ids.length() > 0) {
+                    ids.append(", ");
+                }
+                ids.append(pedido.id());
+            }
+
             json.objeto()
                     .campo("tipo", "tramo")
-                    .campo("destino", ubicaciones[ubicaciones.length - 1])
+                    .campo("destino", destino)
                     .campo("camino", String.join(" → ", ubicaciones))
+                    .campo("pedidos", ids.toString())
                     .campo("minutos", tramo.minutos());
         }
 
