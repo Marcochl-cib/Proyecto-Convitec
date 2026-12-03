@@ -16,12 +16,14 @@
             <button id="entregar" type="button" disabled>Procesar entregas</button>
             <p id="estado" class="nota" role="status"></p>
         </div>
+        <p id="proxima-salida" hidden></p>
         <p id="resumen" hidden></p>
         <table id="tramos" hidden>
             <thead>
                 <tr>
                     <th scope="col">Parada</th>
                     <th scope="col">Camino</th>
+                    <th scope="col">Pedidos</th>
                     <th scope="col" class="num">Minutos</th>
                 </tr>
             </thead>
@@ -71,6 +73,16 @@
             }
 
             const datos = await respuesta.json();
+            const salida = document.querySelector("#proxima-salida");
+            salida.hidden = !total?.proximaSalida;
+            if (total?.proximaSalida) {
+                const fecha = new Date(total.proximaSalida).toLocaleString("es-CR", {
+                    dateStyle: "short",
+                    timeStyle: "short",
+                    timeZone: "America/Costa_Rica"
+                });
+                salida.textContent = `Próxima salida: ${fecha}`;
+}
             const total = datos.find(fila => fila.tipo === "resumen");
             const tramos = datos.filter(fila => fila.tipo === "tramo");
             const sinRuta = datos.filter(fila => fila.tipo === "inalcanzable");
@@ -80,6 +92,7 @@
                 const fila = cuerpo.insertRow();
                 celda(fila, tramo.destino);
                 celda(fila, tramo.camino);
+                celda(fila, tramo.pedidos);
                 celda(fila, tramo.minutos, "num");
             }
 
