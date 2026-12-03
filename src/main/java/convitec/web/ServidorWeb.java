@@ -13,6 +13,12 @@ import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import convitec.distribucion.GrafoDistribucion;
 import convitec.pedidos.GestorPedidos;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.time.ZoneId;
+import java.time.ZonedDateTime;
+import java.util.UUID;
 
 /**
  * Interfaz web de una sede. Sirve las pantallas de src/main/resources/web y la API JSON que usan.
@@ -82,7 +88,7 @@ public final class ServidorWeb {
                         .campo("minutosTotales", 0)
                         .terminar();
             }
-
+            ZonedDateTime fechaSalida = ZonedDateTime.now(ZoneId.of("America/Costa_Rica"));
             GrafoDistribucion.Recorrido recorrido =
                     grafo.planificar(pedidos.sedeLocal(), destinos);
             long minutosAcumulados = 0;
@@ -100,6 +106,7 @@ public final class ServidorWeb {
                             .campo("tipo", "entrega")
                             .campo("id", pedido.id())
                             .campo("destino", destino)
+                            .campo("camino", String.join(" → ", ubicaciones))
                             .campo("minutos", minutosAcumulados);
                 }
             }
@@ -115,11 +122,19 @@ public final class ServidorWeb {
                     entregados,
                     recorrido.minutosTotales()
             );
-            return json.objeto()
+            String resultado = json.objeto()
                     .campo("tipo", "resumen")
+                    .campo("sede", pedidos.sedeLocal())
+                    .campo("fechaSalida", fechaSalida.toOffsetDateTime().toString())
                     .campo("entregados", entregados)
                     .campo("minutosTotales", recorrido.minutosTotales())
                     .terminar();
+
+            if (entregados > 0 && pedidos.carpetaDatos() != null) {
+                guardarRecorrido(pedidos.carpetaDatos(), resultado);
+            }
+
+            return resultado;
         }
     }
     private static String recorridoDistribucion(GestorPedidos pedidos, GrafoDistribucion grafo) {
@@ -315,5 +330,17 @@ public final class ServidorWeb {
         intercambio.getResponseHeaders().set("Cache-Control", "no-store");
         intercambio.sendResponseHeaders(estado, contenido.length);
         intercambio.getResponseBody().write(contenido);
+    }
+    private static void guardarRecorrido(Path carpetaDatos, String resultado) {
+        Path carpetaRecorridos = carpetaDatos.resolve("recorridos");
+
+        try {
+            Files.createDirectories(carpetaRecorridos);
+            Path archivo = carpetaRecorridos.resolve(UUID.randomUUID() + ".json");
+            Files.writeString(archivo, resultado, StandardOpenOption.CREATE_NEW);
+        } catch (IOException error) {
+            System.err.println("No se pudo guardar el historial del recorrido: "
+                    + error.getMessage());
+        }
     }
 }
