@@ -354,7 +354,7 @@ Cartago→Turrialba (60 min) y Turrialba→Guápiles (80 min): 185 minutos en to
   liberan sus reservas (RF-07).
 - Por consola y por la API web (`/api/pedidos/...`) se calcula el recorrido de los pendientes y se marcan como
   entregados con su tiempo (RF-09).
-- Las salidas programadas a las 11:00 y 15:00 (hora de Costa Rica) las calcula `NodoSede.proximaSalida` (RF-10).
+- Las salidas programadas a las 11:00 y 15:00 (hora de Costa Rica) las calcula `NodoSede.proximaSalida` (RF-10). Las horas se pueden cambiar al arrancar la sede con `--salidas HH:mm,HH:mm`, para probar una salida sin esperar a la hora real; la sede imprime al iniciar cuándo será su próxima salida.
 
 ---
 
@@ -476,7 +476,7 @@ trabajo (reenvía confirmaciones o libera reservas), de modo que ninguna reserva
 
 ### 6.1 Pruebas automatizadas
 
-`mvn test` ejecuta 179 pruebas sin fallos ni errores. Las que sustentan este diseño:
+`mvn test` ejecuta 183 pruebas sin fallos ni errores. Las que sustentan este diseño:
 
 | Requerimiento | Evidencia |
 |---|---|
@@ -487,7 +487,7 @@ trabajo (reenvía confirmaciones o libera reservas), de modo que ninguna reserva
 | RF-01, RF-02, RF-03, RNF-05 | `InventarioGlobalTest`, `InventarioTest`, `ReservasTest`, `ArbolAVLTest`. |
 | RF-07, RF-09, RF-15, RF-16, RNF-06, RNF-15 | `GrafoDistribucionTest` (26 pruebas): carga de las 13 ubicaciones y 15 rutas, rutas inválidas o contradictorias, camino mínimo (SJO→Cartago 45 min, SJO→LIM 180 min por Turrialba), grafo no dirigido, LIB aislada salvo Cañas, planificación del más cercano con recálculo (185 min), destinos repetidos, destino igual al origen, inalcanzables y ubicaciones desconocidas. |
 | RNF-06 (validación de rutas) | `ValidadorRutaGrafoTest`. |
-| RF-10 | `NodoSedeSalidasTest`: antes de las 11:00, entre las 11:00 y las 15:00, después de las 15:00, justo en cada hora, cambio de día y de año. |
+| RF-10 | `NodoSedeSalidasTest`: antes de las 11:00, entre las 11:00 y las 15:00, después de las 15:00, justo en cada hora, cambio de día y de año, y horas personalizadas. `ConfiguracionSedeTest`: lectura y validación de `--salidas`. |
 | RF-11, RF-12, RF-13 | `EstadisticasVentasTest` (10) y `WebVentasTest` (8): producto estrella por ingresos aunque venda menos unidades, empates, rendimiento con traslado de 0 minutos, cantidad inválida. |
 | RF-14, RNF-02 | `ServidorWebTest`, `WebPedidosTest`, `WebVentasTest`: rutas, métodos y códigos de respuesta (200, 400, 404, 405, 500). |
 
@@ -508,7 +508,7 @@ inalcanzables (pedido rechazado con liberación de reservas).
 | Requerimientos | Estado |
 |---|---|
 | RF-01 a RF-09, RF-11 a RF-14 | Validados con pruebas automatizadas y pruebas manuales. |
-| RF-10 (salidas a las 11:00 y 15:00) | El cálculo de la próxima salida se valida con pruebas unitarias (`NodoSedeSalidasTest`); **pendiente** observar una salida real a esa hora. |
+| RF-10 (salidas a las 11:00 y 15:00) | El cálculo de la próxima salida se valida con pruebas unitarias (`NodoSedeSalidasTest`). Las horas son configurables con `--salidas`, así que una salida se puede probar a mano arrancando la sede con una hora cercana; **pendiente** registrar esa observación. |
 | RNF-01 a RNF-07, RNF-09 a RNF-15 | Validados. |
 | RNF-08 (varias computadoras) | Validado con varias sedes en una computadora; **pendiente** la prueba en al menos dos computadoras, incluida Liberia. |
 | RNS-01 a RNS-05 | Atendidos en el diseño (sección 5.3). RNS-01 con la prueba entre computadoras todavía pendiente. |

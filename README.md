@@ -229,6 +229,17 @@ mvn compile exec:java "-Dexec.args=--sede LIB --rabbit-host 192.168.0.10 --usuar
 | `--datos <carpeta>` | `datos/<CODIGO>` | archivos locales de la sede |
 | `--semilla <archivo>` | `datos/productos-semilla.json` | catálogo inicial |
 | `--timeout <ms>` | `5000` | espera máxima de una reserva remota |
+| `--salidas <HH:mm,...>` | `11:00,15:00` | horas de salida de distribución (hora de Costa Rica); sirve para probar una salida sin esperar a las 11:00 o 15:00 |
+
+**Probar una salida de distribución a mano.** Al arrancar, la sede imprime la hora de su próxima salida. Para no esperar a las 11:00 o 15:00, se arranca con horas cercanas a la actual; por ejemplo, si son las 2:30 p. m.:
+
+```powershell
+mvn compile exec:java "-Dexec.args=--sede SJO --salidas 14:35,15:00"
+```
+
+A las 14:35 la sede ejecuta las entregas de sus pedidos pendientes, igual que lo haría a las 11:00 o 15:00. Después se programa la siguiente hora de la lista.
+
+**Iniciar todo con un solo archivo (Windows).** Doble clic en `INICIAR-CONVITEC.bat`, en la raíz del proyecto. Pregunta (con ENTER se usa lo normal) qué sedes levantar en esa computadora, dónde corre RabbitMQ, si se quiere una hora de salida de prueba y si se empieza con datos limpios. Después compila, abre una ventana por sede y una pestaña del navegador por cada sede (SJO 8080, ALA 8081, LIB 8082, LIM 8083). Para terminar, se cierran las ventanas negras.
 
 Cada instancia abre una consola de prueba: `ayuda`, `global`, `local`, `entrada <codigo> <cant>`, `reservar <sede> <pedido> <cod:cant,...>`, `confirmar <sede> <pedido>`, `liberar <sede> <pedido>`, `salir`.
 
@@ -443,7 +454,7 @@ Funcionalidades que van más allá de lo mínimo que pide el enunciado:
 1. **Reserva en dos fases con tiempo de espera.** Un pedido reserva, confirma o libera en cada sede proveedora; si una sede no responde en `--timeout` ms (5 s por defecto) el pedido se rechaza y se liberan todas las reservas. Ver `ServicioMensajeria` y `GestorPedidos`.
 2. **Mensajes sin duplicados.** El decorador `TransporteSinDuplicados` descarta mensajes ya procesados y guarda sus ids en `datos/<SEDE>/mensajes-procesados.txt`, de modo que una entrega repetida no vuelve a reservar.
 3. **Recuperación de pedidos interrumpidos.** Si una sede se cierra con un pedido en `EN_PROCESO`, al reiniciar `recuperarPedidosInterrumpidos()` libera las reservas o reenvía las confirmaciones. Ver `GestorPedidos`.
-4. **Salidas programadas a las 11:00 a. m. y 3:00 p. m.** (hora de Costa Rica), con el cálculo de la próxima salida probado en `NodoSedeSalidasTest`. Ver `NodoSede.proximaSalida`.
+4. **Salidas programadas a las 11:00 a. m. y 3:00 p. m.** (hora de Costa Rica), configurables con `--salidas HH:mm,HH:mm` para probarlas a mano, con el cálculo de la próxima salida probado en `NodoSedeSalidasTest`. Ver `NodoSede.proximaSalida`.
 5. **API web JSON por módulo y filtro por estado.** Cada módulo registra sus propias rutas (`WebPedidos`, `WebVentas`) y `GET /api/pedidos?estado=PENDIENTE|ENTREGADO|RECHAZADO` filtra el historial.
 6. **Red de mensajería en memoria para pruebas.** `RedMemoria` sustituye a RabbitMQ y permite probar sincronización y reservas entre sedes en una sola JVM, sin instalar nada.
 7. **Estadística de rendimiento de pedidos.** Los peores pedidos se miden por monto entre minutos de traslado (un traslado de 0 minutos cuenta como el mejor caso). Ver `EstadisticasVentas`.
