@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.nio.file.Path;
+import java.time.LocalTime;
 import org.junit.jupiter.api.Test;
 
 class ConfiguracionSedeTest {
@@ -18,6 +19,21 @@ class ConfiguracionSedeTest {
         assertEquals(5672, c.rabbitPuerto());
         assertEquals(Path.of("datos/SJO"), c.carpetaDatos());
         assertEquals(5000, c.timeoutMs());
+        assertArrayEquals(new LocalTime[] {LocalTime.of(11, 0), LocalTime.of(15, 0)}, c.salidas());
+    }
+
+    @Test
+    void aceptaHorasDeSalidaPersonalizadas() {
+        ConfiguracionSede c = ConfiguracionSede.leer(new String[] {"--sede", "SJO", "--salidas", "14:35, 9:05"});
+        assertArrayEquals(new LocalTime[] {LocalTime.of(14, 35), LocalTime.of(9, 5)}, c.salidas());
+    }
+
+    @Test
+    void rechazaHorasDeSalidaInvalidas() {
+        for (String mala : new String[] {"25:00", "10:60", "abc", "10", "10:5:3", "", "11:00,", "-1:30"}) {
+            assertThrows(IllegalArgumentException.class,
+                    () -> ConfiguracionSede.leer(new String[] {"--sede", "SJO", "--salidas", mala}));
+        }
     }
 
     @Test

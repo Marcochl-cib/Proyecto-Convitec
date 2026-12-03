@@ -72,7 +72,7 @@ public final class NodoSede {
             ScheduledThreadPoolExecutor programador = new ScheduledThreadPoolExecutor(1);
             programador.setExecuteExistingDelayedTasksAfterShutdownPolicy(false);
             try {
-                programarSalida(programador, pedidos, grafo);
+                programarSalida(programador, pedidos, grafo, config.salidas());
                 new ConsolaSede(inventario, servicio,
                         new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8)),
                         System.out, pedidos, grafo).ejecutar();
@@ -87,25 +87,37 @@ public final class NodoSede {
         }
     }
     
-    /** Próxima salida de distribución (11:00 a. m. o 3:00 p. m.) estrictamente después de {@code ahora}. */
+    /** Próxima salida de distribución con las horas por defecto (11:00 a. m. y 3:00 p. m.). */
     static ZonedDateTime proximaSalida(ZonedDateTime ahora) {
-        ZonedDateTime salidaManana = ahora.with(LocalTime.of(11, 0));
-        ZonedDateTime salidaTarde = ahora.with(LocalTime.of(15, 0));
-
-        if (ahora.isBefore(salidaManana)) {
-            return salidaManana;
-        }
-        if (ahora.isBefore(salidaTarde)) {
-            return salidaTarde;
-        }
-        return salidaManana.plusDays(1);
+        return proximaSalida(ahora, ConfiguracionSede.SALIDAS_POR_DEFECTO);
     }
+
+    /**
+     * Próxima salida de distribución estrictamente después de {@code ahora}: la más cercana entre las
+     * horas dadas, hoy o mañana. No ordena las horas; elige la menor distancia hacia adelante.
+     */
+    static ZonedDateTime proximaSalida(ZonedDateTime ahora, LocalTime[] salidas) {
+        ZonedDateTime mejor = null;
+        for (LocalTime hora : salidas) {
+            ZonedDateTime candidata = ahora.with(hora);
+            if (!candidata.isAfter(ahora)) {
+                candidata = candidata.plusDays(1);
+            }
+            if (mejor == null || candidata.isBefore(mejor)) {
+                mejor = candidata;
+            }
+        }
+        return mejor;
+    }
+
     private static void programarSalida(
             ScheduledExecutorService programador,
             GestorPedidos pedidos,
-            GrafoDistribucion grafo) {
+            GrafoDistribucion grafo,
+            LocalTime[] salidas) {
         ZonedDateTime ahora = ZonedDateTime.now(ZoneId.of("America/Costa_Rica"));
-        ZonedDateTime salida = proximaSalida(ahora);
+        ZonedDateTime salida = proximaSalida(ahora, salidas);
+        System.out.println("Próxima salida de distribución: " + salida.toLocalDateTime());
         long espera = Duration.between(ahora, salida).toNanos();
 
         programador.schedule(() -> {
@@ -117,7 +129,7 @@ public final class NodoSede {
 
             synchronized (programador) {
                 if (!programador.isShutdown()) {
-                    programarSalida(programador, pedidos, grafo);
+                    programarSalida(programador, pedidos, grafo, salidas);
                 }
             }
         }, espera, TimeUnit.NANOSECONDS);
