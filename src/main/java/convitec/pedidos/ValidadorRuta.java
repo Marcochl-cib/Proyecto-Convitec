@@ -4,13 +4,9 @@ package convitec.pedidos;
  * Lo que pedidos necesita del módulo de distribución (persona 4): saber si el vehículo de una sede
  * puede llegar al destino de un pedido.
  *
- * <p>Pedidos trabaja con los códigos de sede del inventario ({@code LIB}, {@code SJO}, ...), mientras
- * que el grafo usa los nombres de las ubicaciones del JSON de rutas. La implementación se encarga de
- * traducir el código de la sede al nombre de su vértice.
- *
- * <p>PENDIENTE: la implementación real ({@code ValidadorRutaGrafo}, sobre {@code GrafoDistribucion})
- * se escribe cuando el grafo esté en {@code src/main/java} con paquete. Mientras tanto se usa
- * {@link ValidadorRutaPendiente}. Ver docs/pedidos-pendientes.md.
+ * <p>Pedidos trabaja con los códigos de sede del inventario ({@code LIB}, {@code SJO}, ...), que son
+ * también los nombres de las sedes en el grafo de {@code datos/rutas.json}. La implementación que usa
+ * el sistema es {@link ValidadorRutaGrafo}; en las pruebas se usan validadores falsos.
  */
 @FunctionalInterface
 public interface ValidadorRuta {
