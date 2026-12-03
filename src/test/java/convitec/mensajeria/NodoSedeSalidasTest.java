@@ -2,6 +2,7 @@ package convitec.mensajeria;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
+import java.time.LocalTime;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import org.junit.jupiter.api.Test;
@@ -55,5 +56,23 @@ class NodoSedeSalidasTest {
             actual = NodoSede.proximaSalida(actual);
             assertEquals(hora(2026, 12, dias[i], horas[i], 0, 0), actual);
         }
+    }
+
+    @Test
+    void conHorasPersonalizadasEligeLaMasCercanaHaciaAdelante() {
+        LocalTime[] salidas = {LocalTime.of(14, 40), LocalTime.of(14, 35)};
+        assertEquals(hora(2026, 12, 2, 14, 35, 0),
+                NodoSede.proximaSalida(hora(2026, 12, 2, 14, 30, 0), salidas));
+        assertEquals(hora(2026, 12, 2, 14, 40, 0),
+                NodoSede.proximaSalida(hora(2026, 12, 2, 14, 35, 0), salidas));
+        assertEquals(hora(2026, 12, 3, 14, 35, 0),
+                NodoSede.proximaSalida(hora(2026, 12, 2, 14, 40, 30), salidas));
+    }
+
+    @Test
+    void conUnaSolaHoraSeRepiteCadaDia() {
+        LocalTime[] salidas = {LocalTime.of(9, 5)};
+        assertEquals(hora(2026, 12, 2, 9, 5, 0), NodoSede.proximaSalida(hora(2026, 12, 2, 9, 4, 59), salidas));
+        assertEquals(hora(2026, 12, 3, 9, 5, 0), NodoSede.proximaSalida(hora(2026, 12, 2, 9, 5, 0), salidas));
     }
 }
