@@ -109,7 +109,12 @@ public final class ServidorWeb {
                         .campo("tipo", "inalcanzable")
                         .campo("destino", destino);
             }
-
+            System.out.printf(
+                    "Recorrido de %s | Pedidos entregados: %d | Tiempo total: %d min%n",
+                    pedidos.sedeLocal(),
+                    entregados,
+                    recorrido.minutosTotales()
+            );
             return json.objeto()
                     .campo("tipo", "resumen")
                     .campo("entregados", entregados)
