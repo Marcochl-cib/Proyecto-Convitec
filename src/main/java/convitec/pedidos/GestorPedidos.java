@@ -51,6 +51,7 @@ public final class GestorPedidos {
     private final ArbolAVL<Pedido> historial = new ArbolAVL<>();
     private final ArbolAVL<Pedido> pendientes = new ArbolAVL<>();
     private final PersistenciaPedidos persistencia;
+    private final Path carpetaDatos;
     private int siguienteNumero = 1;
 
     /** Gestor solo en memoria (pruebas). */
@@ -79,6 +80,7 @@ public final class GestorPedidos {
         this.validador = validador;
         this.reloj = reloj;
         this.sedeLocal = inventario.sedeLocal();
+        this.carpetaDatos = carpetaDatos;
         if (carpetaDatos == null) {
             persistencia = null;
             return;
@@ -99,7 +101,9 @@ public final class GestorPedidos {
     public String sedeLocal() {
         return sedeLocal;
     }
-
+    public Path carpetaDatos() {
+        return carpetaDatos;
+}
     // ---- registrar ----
 
     /**
