@@ -63,6 +63,7 @@ public final class ServidorWeb {
         }
         if (pedidos != null) {
             WebPedidos.registrar(servidor, pedidos, grafo);
+            WebVentas.registrar(servidor, pedidos);
         }
         servidor.start();
         System.out.println("ConviTEC disponible en http://127.0.0.1:" + servidor.getAddress().getPort() + "/");
