@@ -303,7 +303,7 @@ System.out.println(r.mensaje());           // "Pedido SJO-000001 aceptado: ..." 
 - [ ] Probar las cuatro sedes en al menos dos computadoras conectadas. Verificar la sincronización del inventario, el registro de pedidos entre sedes y su entrega.
 - [ ] Verificar las salidas automáticas a las 11:00 a. m. y a las 3:00 p. m. con la configuración real.
 - [x] Completar el diagrama UML del sistema e incluir las clases y relaciones de Distribución. Ver [docs/uml-sistema.md](docs/uml-sistema.md).
-- [x] Completar el documento de diseño con los apartados DI1–DI4. Ver [docs/diseno-di1-di4.md](docs/diseno-di1-di4.md).
+- [x] Completar el documento de diseño con los apartados DI1–DI4. Ver [docs/diseno-di1-di4.md](docs/diseno-di1-di4.md) (también en PDF: `docs/diseno-di1-di4.pdf`).
 
 ## Interfaz web (`convitec.web`)
 
@@ -434,3 +434,17 @@ classDiagram
     GrafoDistribucion ..> Recorrido : devuelve
     Recorrido --> "0..*" Camino : tramos
 ```
+
+
+## Requerimientos extra
+
+Funcionalidades que van más allá de lo mínimo que pide el enunciado:
+
+1. **Reserva en dos fases con tiempo de espera.** Un pedido reserva, confirma o libera en cada sede proveedora; si una sede no responde en `--timeout` ms (5 s por defecto) el pedido se rechaza y se liberan todas las reservas. Ver `ServicioMensajeria` y `GestorPedidos`.
+2. **Mensajes sin duplicados.** El decorador `TransporteSinDuplicados` descarta mensajes ya procesados y guarda sus ids en `datos/<SEDE>/mensajes-procesados.txt`, de modo que una entrega repetida no vuelve a reservar.
+3. **Recuperación de pedidos interrumpidos.** Si una sede se cierra con un pedido en `EN_PROCESO`, al reiniciar `recuperarPedidosInterrumpidos()` libera las reservas o reenvía las confirmaciones. Ver `GestorPedidos`.
+4. **Salidas programadas a las 11:00 a. m. y 3:00 p. m.** (hora de Costa Rica), con el cálculo de la próxima salida probado en `NodoSedeSalidasTest`. Ver `NodoSede.proximaSalida`.
+5. **API web JSON por módulo y filtro por estado.** Cada módulo registra sus propias rutas (`WebPedidos`, `WebVentas`) y `GET /api/pedidos?estado=PENDIENTE|ENTREGADO|RECHAZADO` filtra el historial.
+6. **Red de mensajería en memoria para pruebas.** `RedMemoria` sustituye a RabbitMQ y permite probar sincronización y reservas entre sedes en una sola JVM, sin instalar nada.
+7. **Estadística de rendimiento de pedidos.** Los peores pedidos se miden por monto entre minutos de traslado (un traslado de 0 minutos cuenta como el mejor caso). Ver `EstadisticasVentas`.
+8. **Documento de diseño con dos aspectos comparados** (red de distribución y comunicación entre sedes), con diagramas y requerimientos de seguridad, costo y contexto. Ver [docs/diseno-di1-di4.md](docs/diseno-di1-di4.md) y su PDF.
