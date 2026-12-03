@@ -29,6 +29,20 @@
         </table>
         <p id="inalcanzables" hidden></p>
     </section>
+    <section class="tarjeta" aria-labelledby="titulo-historial">
+        <h2 id="titulo-historial">Historial de recorridos</h2>
+        <p id="estado-historial" class="nota" role="status"></p>
+        <table id="tabla-historial" hidden>
+            <thead>
+                <tr>
+                    <th scope="col">Fecha de salida</th>
+                    <th scope="col">Pedidos y caminos</th>
+                    <th scope="col" class="num">Minutos totales</th>
+                </tr>
+            </thead>
+            <tbody></tbody>
+        </table>
+    </section>
 </main>
 
 <script src="/comun.js"></script>
@@ -123,13 +137,70 @@
             mensaje = "No se pudo confirmar el resultado. Revisá el historial de pedidos.";
         }
 
-        await cargarRecorrido();
+        await Promise.all([cargarRecorrido(), cargarHistorialRecorridos()]);
         estado.textContent = [mensaje, estado.textContent].filter(Boolean).join(" ");
     }
 
+    async function cargarHistorialRecorridos() {
+        const estadoHistorial = document.querySelector("#estado-historial");
+        const tablaHistorial = document.querySelector("#tabla-historial");
+        const cuerpo = tablaHistorial.tBodies[0];
+
+        estadoHistorial.textContent = "Cargando historial…";
+        tablaHistorial.hidden = true;
+        cuerpo.replaceChildren();
+
+        try {
+            const respuesta = await fetch("/api/distribucion/historial");
+            if (!respuesta.ok) {
+                throw new Error(`HTTP ${respuesta.status}`);
+            }
+
+            const datos = await respuesta.json();
+            const recorridos = datos.map(registros => ({
+                resumen: registros.find(registro => registro.tipo === "resumen"),
+                entregas: registros.filter(registro => registro.tipo === "entrega")
+            })).filter(recorrido => recorrido.resumen?.fechaSalida);
+
+            recorridos.sort((a, b) =>
+                Date.parse(b.resumen.fechaSalida) - Date.parse(a.resumen.fechaSalida)
+            );
+
+            if (recorridos.length === 0) {
+                estadoHistorial.textContent = "Todavía no hay recorridos guardados.";
+                return;
+            }
+
+            for (const { resumen, entregas } of recorridos) {
+                const fila = cuerpo.insertRow();
+                const fecha = new Date(resumen.fechaSalida).toLocaleString("es-CR", {
+                    dateStyle: "short",
+                    timeStyle: "short",
+                    timeZone: "America/Costa_Rica"
+                });
+
+                celda(fila, fecha);
+
+                const detalle = fila.insertCell();
+                for (const entrega of entregas) {
+                    const linea = document.createElement("div");
+                    linea.textContent = `${entrega.id} · ${entrega.camino}`;
+                    detalle.append(linea);
+                }
+
+                celda(fila, resumen.minutosTotales, "num");
+            }
+
+            estadoHistorial.textContent = "";
+            tablaHistorial.hidden = false;
+        } catch {
+            estadoHistorial.textContent = "No se pudo cargar el historial de recorridos.";
+        }
+    }
     botonEntregar.addEventListener("click", procesarEntregas);
     boton.addEventListener("click", cargarRecorrido);
     cargarRecorrido();
+    cargarHistorialRecorridos();
 </script>
 </body>
 </html>
