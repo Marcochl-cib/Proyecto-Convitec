@@ -100,7 +100,6 @@ classDiagram
         +esAlcanzable(codigoSede, destino) boolean
     }
     class ValidadorRutaGrafo
-    class ValidadorRutaPendiente
 
     %% ---------- Distribución ----------
     class GrafoDistribucion {
@@ -179,7 +178,6 @@ classDiagram
     ResultadoPedido --> Pedido
     PersistenciaPedidos --> Json
     ValidadorRuta <|.. ValidadorRutaGrafo
-    ValidadorRuta <|.. ValidadorRutaPendiente
     ValidadorRutaGrafo --> GrafoDistribucion
 
     GrafoDistribucion ..> Recorrido
