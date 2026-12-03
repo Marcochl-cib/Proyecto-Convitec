@@ -1,0 +1,17 @@
+[
+  {"origen": "LIB", "destino": "Cañas", "tiempo": 65},
+  {"origen": "Puntarenas", "destino": "Orotina", "tiempo": 45},
+  {"origen": "Puntarenas", "destino": "ALA", "tiempo": 80},
+  {"origen": "Orotina", "destino": "ALA", "tiempo": 55},
+  {"origen": "ALA", "destino": "SJO", "tiempo": 35},
+  {"origen": "ALA", "destino": "Heredia", "tiempo": 20},
+  {"origen": "SJO", "destino": "Heredia", "tiempo": 20},
+  {"origen": "SJO", "destino": "Cartago", "tiempo": 45},
+  {"origen": "Cartago", "destino": "Paraíso", "tiempo": 15},
+  {"origen": "Paraíso", "destino": "Turrialba", "tiempo": 45},
+  {"origen": "SJO", "destino": "Guápiles", "tiempo": 70},
+  {"origen": "Guápiles", "destino": "Siquirres", "tiempo": 55},
+  {"origen": "Siquirres", "destino": "LIM", "tiempo": 65},
+  {"origen": "Turrialba", "destino": "LIM", "tiempo": 75},
+  {"origen": "Guápiles", "destino": "Turrialba", "tiempo": 80}
+]

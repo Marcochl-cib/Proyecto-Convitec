@@ -1,0 +1,278 @@
+<!doctype html>
+<html lang="es">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Nuevo pedido | ConviTEC</title>
+    <link rel="stylesheet" href="/estilos.css">
+    <style>
+        .campo { margin-bottom: 16px; }
+        .campo select { width: 100%; max-width: 420px; }
+        .nota-campo { font-size: 13px; color: var(--texto-3); margin: 6px 0 0; }
+        .nota-campo.aviso { color: var(--ambar); }
+        #lineas td { vertical-align: middle; }
+        #lineas select { width: 100%; }
+        #lineas input { width: 80px; text-align: right; }
+        .quitar { border: none; background: none; color: var(--texto-3); font-size: 18px; padding: 2px 8px; }
+        .quitar:hover { color: var(--rojo); background: var(--rojo-fondo); }
+        .alcance { font-size: 13px; color: var(--texto-2); white-space: nowrap; }
+        .pie { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 12px; }
+        .total { margin-left: auto; font-size: 15px; }
+        .total strong { font-variant-numeric: tabular-nums; }
+        .acciones { display: flex; align-items: center; gap: 12px; margin-top: 16px; padding-top: 16px;
+            border-top: 1px solid var(--borde); }
+        .desplazable { overflow-x: auto; }
+        #lineas { min-width: 620px; }
+        .principal { flex-shrink: 0; background: var(--acento); border-color: var(--acento); color: #fff; }
+        .principal:hover { background: #134d86; }
+        .principal:disabled { opacity: .6; cursor: progress; }
+        .mensaje a { color: inherit; }
+    </style>
+</head>
+<body>
+<main>
+    <h1>Nuevo pedido</h1>
+    <form class="tarjeta" id="formulario" novalidate>
+        <div class="campo">
+            <label for="destino">Punto de entrega</label>
+            <select id="destino" name="destino">
+                <option value="">Elige un destino</option>
+            </select>
+            <p class="nota-campo" id="nota-destino"></p>
+        </div>
+
+        <label id="titulo-productos">Productos</label>
+        <div class="desplazable">
+        <table id="lineas" aria-labelledby="titulo-productos">
+            <thead>
+            <tr>
+                <th scope="col">Producto</th>
+                <th scope="col">Disponible</th>
+                <th scope="col" class="num">Cantidad</th>
+                <th scope="col" class="num">Subtotal</th>
+                <th scope="col"><span hidden>Quitar</span></th>
+            </tr>
+            </thead>
+            <tbody></tbody>
+        </table>
+        </div>
+        <div class="pie">
+            <button type="button" id="agregar">+ Agregar producto</button>
+            <span class="total">Total estimado: <strong id="total">₡0</strong></span>
+        </div>
+
+        <div class="acciones">
+            <button type="submit" class="principal" id="enviar">Registrar pedido</button>
+            <p class="mensaje" id="mensaje" role="status" style="margin:0"></p>
+        </div>
+    </form>
+    <p class="nota-campo" style="margin-top:12px">
+        Cada producto lo surte una sola sede: esta sede si le alcanza; si no, la que tenga más unidades.
+        Si alguna sede no puede apartar los productos o el destino no tiene ruta, el pedido completo se rechaza
+        y se liberan todas las reservas.
+    </p>
+</main>
+<script src="/comun.js"></script>
+<script>
+    // GET  /api/catalogo          → productos con el disponible de cada sede y el total
+    // GET  /api/pedidos/destinos  → [{nombre, alcanzable, sede}]
+    // POST /api/pedidos           destino=...&codigo=...&cantidad=...(repetido por producto)
+    //                             → 200 [{aceptado, id, estado, monto, sedes, mensaje}] | 400/500 [{error}]
+    const formulario = document.querySelector("#formulario");
+    const destino = document.querySelector("#destino");
+    const notaDestino = document.querySelector("#nota-destino");
+    const cuerpo = document.querySelector("#lineas tbody");
+    const total = document.querySelector("#total");
+    const enviar = document.querySelector("#enviar");
+    const mensaje = document.querySelector("#mensaje");
+    let productos = [];
+    let sede = { codigo: "", sedes: [] };
+
+    function avisar(texto, tipo) {
+        mensaje.textContent = texto;
+        mensaje.className = "mensaje " + tipo;
+    }
+
+    function producto(codigo) {
+        return productos.find(p => p.codigo === codigo);
+    }
+
+    // Mayor disponible en una sola sede: un producto no se divide entre sedes.
+    function maximoEnUnaSede(p) {
+        return Math.max(0, ...sede.sedes.map(s => Number(p[s] ?? 0)));
+    }
+
+    function agregarLinea(codigo = "", cantidad = 1) {
+        const fila = cuerpo.insertRow();
+        const selector = document.createElement("select");
+        selector.name = "codigo";
+        selector.setAttribute("aria-label", "Producto");
+        selector.add(new Option("Elige un producto", ""));
+        for (const p of productos) {
+            selector.add(new Option(p.codigo + " · " + p.nombre + " (" + colones(p.precio) + ")", p.codigo,
+                false, p.codigo === codigo));
+        }
+        const unidades = document.createElement("input");
+        unidades.name = "cantidad";
+        unidades.type = "number";
+        unidades.min = "1";
+        unidades.step = "1";
+        unidades.value = cantidad;
+        unidades.setAttribute("aria-label", "Cantidad");
+        const quitar = document.createElement("button");
+        quitar.type = "button";
+        quitar.className = "quitar";
+        quitar.textContent = "×";
+        quitar.title = "Quitar producto";
+        quitar.setAttribute("aria-label", "Quitar producto");
+
+        fila.insertCell().append(selector);
+        const alcance = celda(fila, "", "alcance");
+        fila.insertCell().append(unidades);
+        fila.cells[2].className = "num";
+        const subtotal = celda(fila, "", "num");
+        fila.insertCell().append(quitar);
+
+        const actualizar = () => {
+            const p = producto(selector.value);
+            const n = Number(unidades.value);
+            subtotal.textContent = p && Number.isInteger(n) && n > 0 ? colones(p.precio * n) : "—";
+            if (!p) {
+                alcance.textContent = "—";
+            } else {
+                const aqui = Number(p[sede.codigo] ?? 0);
+                const maximo = maximoEnUnaSede(p);
+                alcance.textContent = "";
+                alcance.append("Aquí " + aqui + " · total " + p.total + " ");
+                if (Number.isInteger(n) && n > maximo) {
+                    const alerta = document.createElement("span");
+                    alerta.className = "pastilla agotado";
+                    alerta.textContent = maximo === 0 ? "Agotado" : "Máx. " + maximo + " por sede";
+                    alerta.title = "Ninguna sede tiene " + n + " unidades; el pedido se rechazaría";
+                    alcance.append(alerta);
+                } else if (p && Number.isInteger(n) && n > aqui) {
+                    const otra = document.createElement("span");
+                    otra.className = "pastilla poco";
+                    otra.textContent = "De otra sede";
+                    otra.title = "Esta sede no tiene suficientes; se pedirá a otra sede";
+                    alcance.append(otra);
+                }
+            }
+            recalcularTotal();
+        };
+        selector.addEventListener("change", actualizar);
+        unidades.addEventListener("input", actualizar);
+        quitar.addEventListener("click", () => {
+            fila.remove();
+            if (cuerpo.rows.length === 0) agregarLinea();
+            recalcularTotal();
+        });
+        actualizar();
+        return selector;
+    }
+
+    function recalcularTotal() {
+        let suma = 0;
+        for (const fila of cuerpo.rows) {
+            const p = producto(fila.querySelector("select").value);
+            const n = Number(fila.querySelector("input").value);
+            if (p && Number.isInteger(n) && n > 0) suma += p.precio * n;
+        }
+        total.textContent = colones(suma);
+    }
+
+    async function cargarProductos() {
+        const r = await fetch("/api/catalogo");
+        if (!r.ok) throw new Error("HTTP " + r.status);
+        productos = await r.json();
+        // Conserva lo que ya estaba elegido y vuelve a calcular la disponibilidad.
+        const actuales = [...cuerpo.rows].map(f => [f.querySelector("select").value, f.querySelector("input").value]);
+        cuerpo.replaceChildren();
+        if (actuales.length === 0) actuales.push(["", 1]);
+        for (const [codigo, cantidad] of actuales) agregarLinea(codigo, cantidad);
+    }
+
+    async function cargarDestinos() {
+        const r = await fetch("/api/pedidos/destinos");
+        if (!r.ok) throw new Error("HTTP " + r.status);
+        const destinos = await r.json();
+        const conRuta = document.createElement("optgroup");
+        conRuta.label = "Con ruta desde " + sede.codigo;
+        const sinRuta = document.createElement("optgroup");
+        sinRuta.label = "Sin ruta desde " + sede.codigo + " (se rechaza)";
+        for (const d of destinos) {
+            const texto = d.nombre + (d.sede ? " (esta sede)" : "");
+            (d.alcanzable ? conRuta : sinRuta).append(new Option(texto, d.nombre));
+        }
+        destino.length = 1;
+        if (conRuta.children.length) destino.append(conRuta);
+        if (sinRuta.children.length) destino.append(sinRuta);
+        if (destinos.length === 0) notaDestino.textContent = "No hay destinos: falta el archivo de rutas.";
+    }
+
+    destino.addEventListener("change", () => {
+        const opcion = destino.selectedOptions[0];
+        const sinRuta = opcion && opcion.parentElement.tagName === "OPTGROUP"
+            && opcion.parentElement.label.startsWith("Sin ruta");
+        notaDestino.textContent = sinRuta
+            ? "No hay camino de " + sede.codigo + " a " + destino.value + ": el pedido se rechazará y se liberarán las reservas."
+            : "";
+        notaDestino.className = "nota-campo" + (sinRuta ? " aviso" : "");
+        avisar("", "");
+    });
+
+    document.querySelector("#agregar").addEventListener("click", () => agregarLinea().focus());
+
+    formulario.addEventListener("submit", async evento => {
+        evento.preventDefault();
+        if (!destino.value) return avisar("Elige el punto de entrega.", "error");
+        const datos = new URLSearchParams();
+        datos.append("destino", destino.value);
+        let i = 0;
+        for (const fila of cuerpo.rows) {
+            i++;
+            const codigo = fila.querySelector("select").value;
+            const n = Number(fila.querySelector("input").value);
+            if (!codigo) return avisar("Elige el producto de la fila " + i + " o quítala.", "error");
+            if (!Number.isInteger(n) || n <= 0) {
+                return avisar("La cantidad de la fila " + i + " debe ser un número entero mayor que 0.", "error");
+            }
+            datos.append("codigo", codigo);
+            datos.append("cantidad", n);
+        }
+        enviar.disabled = true;
+        avisar("Reservando en las sedes…", "");
+        try {
+            const r = await fetch("/api/pedidos", { method: "POST", body: datos });
+            const respuesta = (await r.json())[0];
+            if (!r.ok) return avisar(respuesta.error, "error");
+            avisar(respuesta.mensaje + " ", respuesta.aceptado ? "ok" : "error");
+            const enlace = document.createElement("a");
+            enlace.href = respuesta.aceptado ? "/pedidos.html#pendientes" : "/pedidos.html#historial";
+            enlace.textContent = respuesta.aceptado ? "Ver pendientes" : "Ver historial";
+            mensaje.append(enlace);
+            if (respuesta.aceptado) {
+                cuerpo.replaceChildren();
+                destino.value = "";
+                notaDestino.textContent = "";
+            }
+            await cargarProductos();
+        } catch {
+            avisar("No se pudo conectar con la sede. Intenta de nuevo.", "error");
+        } finally {
+            enviar.disabled = false;
+        }
+    });
+
+    (async () => {
+        try {
+            sede = await sedeActual;
+            await Promise.all([cargarProductos(), cargarDestinos()]);
+            if (productos.length === 0) avisar("No hay productos en el catálogo.", "error");
+        } catch {
+            avisar("No se pudieron cargar los productos o los destinos.", "error");
+        }
+    })();
+</script>
+</body>
+</html>

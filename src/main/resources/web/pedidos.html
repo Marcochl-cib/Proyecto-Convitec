@@ -1,0 +1,230 @@
+<!doctype html>
+<html lang="es">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Pedidos | ConviTEC</title>
+    <link rel="stylesheet" href="/estilos.css">
+    <style>
+        .pestanas { display: flex; gap: 4px; }
+        .pestanas button { border-color: transparent; background: none; color: var(--texto-2); }
+        .pestanas button[aria-selected="true"] { background: #ecebe6; color: var(--texto); }
+        .pestanas .cuenta { font-size: 12px; color: var(--texto-3); margin-left: 4px; }
+        .pastilla.pendiente { background: var(--ambar-fondo); color: var(--ambar); }
+        .pastilla.entregado { background: #eaf3de; color: var(--verde); }
+        .pastilla.rechazado { background: var(--rojo-fondo); color: var(--rojo); }
+        .pastilla.en_proceso { background: var(--acento-fondo); color: var(--acento); }
+        tr.pedido { cursor: pointer; }
+        tr.pedido:hover td { background: var(--fondo); }
+        tr.pedido td:first-child::before { content: "▸ "; color: var(--texto-3); }
+        tr.pedido.abierto td:first-child::before { content: "▾ "; }
+        tr.detalle > td { background: var(--fondo); padding: 8px 12px 12px 28px; }
+        tr.detalle table { font-size: 13px; background: var(--superficie); border: 1px solid var(--borde); border-radius: 6px; }
+        .observacion { font-size: 13px; color: var(--texto-2); max-width: 280px; }
+        .id, .fecha { font-variant-numeric: tabular-nums; white-space: nowrap; }
+        .desplazable { overflow-x: auto; }
+        .desplazable > table { min-width: 760px; }
+    </style>
+</head>
+<body>
+<main>
+    <h1>Pedidos de la sede</h1>
+    <div class="tarjeta">
+        <div class="herramientas">
+            <div class="pestanas" role="tablist" aria-label="Vista">
+                <button type="button" role="tab" id="tab-pendientes" data-vista="pendientes">
+                    Pendientes<span class="cuenta" id="cuenta-pendientes"></span></button>
+                <button type="button" role="tab" id="tab-historial" data-vista="historial">
+                    Historial<span class="cuenta" id="cuenta-historial"></span></button>
+            </div>
+            <select id="filtro" aria-label="Estado">
+                <option value="">Todos los estados</option>
+                <option value="PENDIENTE">Pendientes</option>
+                <option value="ENTREGADO">Entregados</option>
+                <option value="RECHAZADO">Rechazados</option>
+            </select>
+            <input id="buscar" type="search" placeholder="Buscar pedido, destino o producto" aria-label="Buscar">
+            <span class="nota" id="estado" role="status">Cargando pedidos…</span>
+        </div>
+        <div class="desplazable">
+            <table hidden>
+                <thead><tr id="encabezado"></tr></thead>
+                <tbody></tbody>
+            </table>
+        </div>
+        <p class="vacio" id="vacio" hidden></p>
+    </div>
+    <p class="nota" style="font-size:13px;color:var(--texto-3);margin-top:12px">
+        Haz clic en un pedido para ver sus productos. La lista se actualiza sola cada 5 segundos.
+        <a href="/pedido-nuevo.html">Registrar un pedido nuevo</a>
+    </p>
+</main>
+<script src="/comun.js"></script>
+<script>
+    // GET /api/pedidos                → historial: [{id, fecha, destino, estado, monto, unidades, productos,
+    //                                   sedes, motivo, fechaEntrega, minutos}] en orden de registro
+    // GET /api/pedidos?estado=...     → solo ese estado (PENDIENTE, ENTREGADO, RECHAZADO)
+    // GET /api/pedidos/detalle?id=... → [{codigo, nombre, cantidad, precio, subtotal, sede}]
+    const REFRESCO_MS = 5000;
+    const ESTADOS = { PENDIENTE: "Pendiente", ENTREGADO: "Entregado", RECHAZADO: "Rechazado", EN_PROCESO: "En proceso" };
+    const tabla = document.querySelector("table");
+    const cuerpo = tabla.querySelector("tbody");
+    const encabezado = document.querySelector("#encabezado");
+    const estado = document.querySelector("#estado");
+    const vacio = document.querySelector("#vacio");
+    const filtro = document.querySelector("#filtro");
+    const buscar = document.querySelector("#buscar");
+    let pedidos = [];
+    let vista = location.hash === "#historial" ? "historial" : "pendientes";
+    const abiertos = new Set();
+    let fallo = false;
+
+    function fecha(iso) {
+        return iso ? new Date(iso).toLocaleString("es-CR", { dateStyle: "short", timeStyle: "short" }) : "";
+    }
+
+    function pastillaEstado(td, valor) {
+        const p = document.createElement("span");
+        p.className = "pastilla " + valor.toLowerCase();
+        p.textContent = ESTADOS[valor] ?? valor;
+        td.replaceChildren(p);
+    }
+
+    function observacion(p) {
+        if (p.estado === "RECHAZADO") return p.motivo;
+        if (p.estado === "ENTREGADO") return "Entregado " + fecha(p.fechaEntrega) + " · " + p.minutos + " min de traslado";
+        if (p.estado === "PENDIENTE") return "Surte: " + p.sedes.split(",").join(", ");
+        return "";
+    }
+
+    function columnas() {
+        return vista === "pendientes"
+            ? ["Pedido", "Registrado", "Destino", "Productos", "Monto", "Sedes que surten"]
+            : ["Pedido", "Registrado", "Destino", "Productos", "Monto", "Estado", "Observación"];
+    }
+
+    function pintar() {
+        for (const b of document.querySelectorAll(".pestanas button")) {
+            b.setAttribute("aria-selected", String(b.dataset.vista === vista));
+        }
+        filtro.hidden = vista !== "historial";
+        encabezado.replaceChildren(...columnas().map(texto => {
+            const th = document.createElement("th");
+            th.scope = "col";
+            th.textContent = texto;
+            if (texto === "Monto") th.className = "num";
+            return th;
+        }));
+
+        const texto = buscar.value.trim().toLowerCase();
+        // Los más recientes primero.
+        const lista = pedidos.slice().reverse().filter(p =>
+            (vista === "historial" || p.estado === "PENDIENTE")
+            && (vista !== "historial" || !filtro.value || p.estado === filtro.value)
+            && (!texto || (p.id + " " + p.destino + " " + p.productos).toLowerCase().includes(texto)));
+
+        cuerpo.replaceChildren();
+        for (const p of lista) {
+            const fila = cuerpo.insertRow();
+            fila.className = "pedido" + (abiertos.has(p.id) ? " abierto" : "");
+            fila.tabIndex = 0;
+            fila.setAttribute("aria-expanded", String(abiertos.has(p.id)));
+            celda(fila, p.id, "id");
+            celda(fila, fecha(p.fecha), "fecha");
+            celda(fila, p.destino);
+            celda(fila, p.productos);
+            celda(fila, colones(p.monto), "num");
+            if (vista === "pendientes") {
+                celda(fila, p.sedes.split(",").join(", "));
+            } else {
+                pastillaEstado(fila.insertCell(), p.estado);
+                celda(fila, observacion(p), "observacion");
+            }
+            const alternar = () => {
+                if (abiertos.has(p.id)) abiertos.delete(p.id); else abiertos.add(p.id);
+                pintar();
+            };
+            fila.addEventListener("click", alternar);
+            fila.addEventListener("keydown", e => {
+                if (e.key === "Enter" || e.key === " ") { e.preventDefault(); alternar(); }
+            });
+            if (abiertos.has(p.id)) mostrarDetalle(fila, p);
+        }
+
+        const pendientes = pedidos.filter(p => p.estado === "PENDIENTE").length;
+        document.querySelector("#cuenta-pendientes").textContent = pendientes;
+        document.querySelector("#cuenta-historial").textContent = pedidos.length;
+        tabla.hidden = lista.length === 0;
+        vacio.hidden = lista.length !== 0;
+        vacio.textContent = pedidos.length === 0 ? "Esta sede todavía no tiene pedidos."
+            : vista === "pendientes" && !texto ? "No hay pedidos pendientes de entrega."
+            : "Ningún pedido coincide con la búsqueda.";
+    }
+
+    const detalles = new Map();
+
+    async function mostrarDetalle(fila, p) {
+        const extra = cuerpo.insertRow(fila.sectionRowIndex + 1);
+        extra.className = "detalle";
+        const td = extra.insertCell();
+        td.colSpan = columnas().length;
+        if (!detalles.has(p.id)) {
+            td.textContent = "Cargando productos…";
+            try {
+                const r = await fetch("/api/pedidos/detalle?id=" + encodeURIComponent(p.id));
+                if (!r.ok) throw new Error("HTTP " + r.status);
+                detalles.set(p.id, await r.json());
+            } catch {
+                td.textContent = "No se pudieron cargar los productos.";
+                return;
+            }
+        }
+        const lineas = document.createElement("table");
+        const cabeza = lineas.createTHead().insertRow();
+        for (const t of ["Código", "Producto", "Sede que surte", "Cantidad", "Precio", "Subtotal"]) {
+            const th = document.createElement("th");
+            th.textContent = t;
+            if (["Cantidad", "Precio", "Subtotal"].includes(t)) th.className = "num";
+            cabeza.append(th);
+        }
+        const filas = lineas.createTBody();
+        for (const l of detalles.get(p.id)) {
+            const f = filas.insertRow();
+            celda(f, l.codigo);
+            celda(f, l.nombre);
+            celda(f, l.sede);
+            celda(f, l.cantidad, "num");
+            celda(f, colones(l.precio), "num");
+            celda(f, colones(l.subtotal), "num");
+        }
+        td.replaceChildren(lineas);
+    }
+
+    async function cargar() {
+        try {
+            const r = await fetch("/api/pedidos");
+            if (!r.ok) throw new Error("HTTP " + r.status);
+            pedidos = await r.json();
+            fallo = false;
+            estado.textContent = "Actualizado " + new Date().toLocaleTimeString("es-CR");
+            pintar();
+        } catch {
+            if (!fallo) estado.textContent = "No se pudieron cargar los pedidos.";
+            fallo = true;
+        }
+    }
+
+    for (const b of document.querySelectorAll(".pestanas button")) {
+        b.addEventListener("click", () => {
+            vista = b.dataset.vista;
+            history.replaceState(null, "", "#" + vista);
+            pintar();
+        });
+    }
+    filtro.addEventListener("change", pintar);
+    buscar.addEventListener("input", pintar);
+    cargar();
+    setInterval(cargar, REFRESCO_MS);
+</script>
+</body>
+</html>

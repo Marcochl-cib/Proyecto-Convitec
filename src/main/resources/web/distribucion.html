@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="es">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Distribución | ConviTEC</title>
+    <link rel="stylesheet" href="/estilos.css">
+</head>
+<body>
+<main>
+    <h1>Distribución</h1>
+    <section class="tarjeta" aria-labelledby="titulo-recorrido">
+        <h2 id="titulo-recorrido">Recorrido de entrega</h2>
+        <div class="herramientas">
+            <button id="actualizar" type="button">Actualizar recorrido</button>
+            <button id="entregar" type="button" disabled>Procesar entregas</button>
+            <p id="estado" class="nota" role="status"></p>
+        </div>
+        <p id="resumen" hidden></p>
+        <table id="tramos" hidden>
+            <thead>
+                <tr>
+                    <th scope="col">Parada</th>
+                    <th scope="col">Camino</th>
+                    <th scope="col" class="num">Minutos</th>
+                </tr>
+            </thead>
+            <tbody></tbody>
+        </table>
+        <p id="inalcanzables" hidden></p>
+    </section>
+</main>
+
+<script src="/comun.js"></script>
+<script>
+    const boton = document.querySelector("#actualizar");
+    const botonEntregar = document.querySelector("#entregar");
+    const estado = document.querySelector("#estado");
+    const resumen = document.querySelector("#resumen");
+    const tabla = document.querySelector("#tramos");
+    const inalcanzables = document.querySelector("#inalcanzables");
+
+    async function cargarRecorrido() {
+        boton.disabled = true;
+        botonEntregar.disabled = true;
+        estado.textContent = "Calculando recorrido…";
+        resumen.hidden = true;
+        tabla.hidden = true;
+        inalcanzables.hidden = true;
+        const cuerpo = tabla.tBodies[0];
+        cuerpo.replaceChildren();
+
+        try {
+            const respuesta = await fetch("/api/distribucion/recorrido");
+            if (!respuesta.ok) {
+                throw new Error(`HTTP ${respuesta.status}`);
+            }
+
+            const datos = await respuesta.json();
+            const total = datos.find(fila => fila.tipo === "resumen");
+            const tramos = datos.filter(fila => fila.tipo === "tramo");
+            const sinRuta = datos.filter(fila => fila.tipo === "inalcanzable");
+            botonEntregar.disabled = tramos.length === 0;
+
+            for (const tramo of tramos) {
+                const fila = cuerpo.insertRow();
+                celda(fila, tramo.destino);
+                celda(fila, tramo.camino);
+                celda(fila, tramo.minutos, "num");
+            }
+
+            if (tramos.length > 0) {
+                resumen.textContent =
+                    `Próxima parada: ${tramos[0].destino}. Tiempo total: ${total.minutosTotales} min.`;
+                resumen.hidden = false;
+                tabla.hidden = false;
+            }
+
+            if (sinRuta.length > 0) {
+                inalcanzables.textContent =
+                    `Destinos sin ruta: ${sinRuta.map(fila => fila.destino).join(", ")}.`;
+                inalcanzables.hidden = false;
+            }
+
+            estado.textContent = tramos.length > 0
+                ? ""
+                : sinRuta.length > 0
+                    ? "No hay destinos alcanzables."
+                    : "No hay pedidos pendientes.";
+        } catch {
+            estado.textContent = "No se pudo cargar el recorrido. Intentá de nuevo.";
+        } finally {
+            boton.disabled = false;
+        }
+    }
+    async function procesarEntregas() {
+        if (!confirm("¿Querés marcar como entregados los pedidos alcanzables?")) {
+            return;
+        }
+
+        boton.disabled = true;
+        botonEntregar.disabled = true;
+        estado.textContent = "Procesando entregas…";
+
+        let mensaje;
+        try {
+            const respuesta = await fetch("/api/distribucion/entregar", {
+                method: "POST"
+            });
+            if (!respuesta.ok) {
+                throw new Error(`HTTP ${respuesta.status}`);
+            }
+
+            const datos = await respuesta.json();
+            const total = datos.find(fila => fila.tipo === "resumen");
+            const entregas = datos.filter(fila => fila.tipo === "entrega");
+            const ids = entregas.map(fila => fila.id).join(", ");
+
+            mensaje = total.entregados > 0
+                ? `Pedidos entregados: ${ids}. Tiempo total: ${total.minutosTotales} min.`
+                : "No se procesaron entregas.";
+        } catch {
+            mensaje = "No se pudo confirmar el resultado. Revisá el historial de pedidos.";
+        }
+
+        await cargarRecorrido();
+        estado.textContent = [mensaje, estado.textContent].filter(Boolean).join(" ");
+    }
+
+    botonEntregar.addEventListener("click", procesarEntregas);
+    boton.addEventListener("click", cargarRecorrido);
+    cargarRecorrido();
+</script>
+</body>
+</html>

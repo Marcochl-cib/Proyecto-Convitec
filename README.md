@@ -19,11 +19,18 @@ mvn package     # genera target/convitec-0.1.0.jar
 pom.xml                          dependencias compartidas del equipo
 src/main/java/convitec/inventario/   catálogo e inventario de una sede
 src/main/java/convitec/mensajeria/   mensajería entre sedes con RabbitMQ
+src/main/java/convitec/pedidos/      registro de pedidos, pendientes e historial de una sede
+src/main/java/convitec/distribucion/ grafo de rutas y Dijkstra
+src/main/java/convitec/ventas/       estadísticas de ventas: producto estrella y peores pedidos
+src/main/java/convitec/web/          servidor HTTP de la sede (pantallas + API JSON)
+src/main/resources/web/          pantallas web (.html), estilos.css y comun.js
 src/test/java/convitec/                pruebas JUnit 5
 datos/productos-semilla.json     catálogo inicial de productos
 datos/<SEDE>/                    archivos locales de cada sede (no se versionan)
 docs/catalogo-avl.md             justificación del árbol AVL
-ConviTEC-Distribucion/           grafo de rutas y Dijkstra
+docs/uml-sistema.md              diagrama de clases completo del sistema
+docs/diseno-di1-di4.md           documento de diseño (atributo Diseño, DI1–DI4)
+datos/rutas.json                 rutas de distribución (grafo)
 ```
 
 ## Módulo de catálogo e inventario (`convitec.inventario`)
@@ -221,6 +228,17 @@ mvn compile exec:java "-Dexec.args=--sede LIB --rabbit-host 192.168.0.10 --usuar
 | `--datos <carpeta>` | `datos/<CODIGO>` | archivos locales de la sede |
 | `--semilla <archivo>` | `datos/productos-semilla.json` | catálogo inicial |
 | `--timeout <ms>` | `5000` | espera máxima de una reserva remota |
+| `--salidas <HH:mm,...>` | `11:00,15:00` | horas de salida de distribución (hora de Costa Rica); sirve para probar una salida sin esperar a las 11:00 o 15:00 |
+
+**Probar una salida de distribución a mano.** Al arrancar, la sede imprime la hora de su próxima salida. Para no esperar a las 11:00 o 15:00, se arranca con horas cercanas a la actual; por ejemplo, si son las 2:30 p. m.:
+
+```powershell
+mvn compile exec:java "-Dexec.args=--sede SJO --salidas 14:35,15:00"
+```
+
+A las 14:35 la sede ejecuta las entregas de sus pedidos pendientes, igual que lo haría a las 11:00 o 15:00. Después se programa la siguiente hora de la lista.
+
+**Iniciar todo con un solo archivo (Windows).** Doble clic en `INICIAR-CONVITEC.bat`, en la raíz del proyecto. Pregunta (con ENTER se usa lo normal) qué sedes levantar en esa computadora, dónde corre RabbitMQ, si se quiere una hora de salida de prueba y si se empieza con datos limpios. Después compila, abre una ventana por sede y una pestaña del navegador por cada sede (SJO 8080, ALA 8081, LIB 8082, LIM 8083). Para terminar, se cierran las ventanas negras.
 
 Cada instancia abre una consola de prueba: `ayuda`, `global`, `local`, `entrada <codigo> <cant>`, `reservar <sede> <pedido> <cod:cant,...>`, `confirmar <sede> <pedido>`, `liberar <sede> <pedido>`, `salir`.
 
@@ -239,3 +257,197 @@ Las sedes de la otra computadora se inician con `--rabbit-host <IP de la que alo
 ### Pruebas
 
 `mvn test` incluye las pruebas de mensajería: codificación de mensajes, descarte de duplicados (también tras reiniciar), sincronización entre sedes, reserva, confirmación y liberación remotas, sede que no responde, mensajes inválidos y consola. Usan `RedMemoria`, una red en memoria, así que no necesitan RabbitMQ.
+
+## Módulo de gestión de pedidos (`convitec.pedidos`)
+
+Cada sede crea un `GestorPedidos`. Un pedido tiene uno o varios productos y un punto de entrega, y puede usar productos
+de cualquier sede.
+
+### Cómo se registra un pedido
+
+1. **Elegir proveedores.** Con el catálogo global, cada producto lo surte una sola sede: la local si le alcanza; si no,
+   la que tenga más unidades disponibles. Si ninguna sede tiene la cantidad completa, el pedido se rechaza sin reservar.
+2. **Reservar** en cada sede proveedora con `reservarEn` (local directo, remotas por mensaje). Todas usan el mismo id.
+3. **Validar la ruta** desde la sede hasta el destino (`ValidadorRuta`).
+4. **Confirmar** en todas las sedes (se descuentan las existencias) y dejar el pedido pendiente de entrega. Si falló
+   una reserva o no hay ruta, se **liberan las reservas en todas las sedes consultadas** y el pedido queda rechazado con
+   el motivo.
+
+```java
+GrafoDistribucion grafo = GrafoDistribucion.cargar(Path.of("datos", "rutas.json"));
+GestorPedidos pedidos = new GestorPedidos(inventario, mensajeria, new ValidadorRutaGrafo(grafo), Path.of("datos", "SJO"));
+pedidos.recuperarPedidosInterrumpidos();   // después de mensajeria.iniciar()
+
+ResultadoPedido r = pedidos.registrarPedido("Cartago", new String[]{"BEB-001", "SNK-002"}, new int[]{3, 1});
+System.out.println(r.mensaje());           // "Pedido SJO-000001 aceptado: ..." o "... rechazado: <motivo>."
+```
+
+### API para el equipo
+
+| Método | Uso |
+|---|---|
+| `registrarPedido(destino, codigos[], cantidades[])` | Registra y devuelve `ResultadoPedido` (aceptado o rechazado, con mensaje) |
+| `historial()` | Todos los pedidos de la sede, en orden de registro |
+| `pendientes()` | Pedidos aceptados sin entregar |
+| `entregados()` | Pedidos entregados: el historial de ventas |
+| `buscar(id)` | Un pedido o `null` |
+| `destinosPendientes()` | Destinos sin repetir, para planificar el recorrido |
+| `pendientesHacia(destino)` | Pedidos que se entregan en una misma parada |
+| `marcarEntregado(id, minutos)` | Lo pasa a entregado con la fecha y el tiempo de traslado |
+| `recuperarPedidosInterrumpidos()` | Al iniciar: libera o confirma lo que quedó a medias |
+
+`Pedido` ofrece `id()`, `fecha()`, `estado()`, `destino()`, `lineas()`, `sedesProveedoras()`, `monto()`, `motivo()`,
+`fechaEntrega()`, `minutosTraslado()` y `rendimiento()` (monto / minutos, para "peores pedidos").
+
+### Estructuras y persistencia
+
+- Historial y pendientes son dos `ArbolAVL` indexados por id. Los ids llevan ceros a la izquierda (`SJO-000042`), así
+  el recorrido en orden devuelve los pedidos en el orden de registro sin ordenar: buscar, agregar y sacar un pendiente
+  cuestan O(log n).
+- `datos/<SEDE>/pedidos.json`, con escritura atómica. El pedido se guarda como `EN_PROCESO` antes de reservar y como
+  `PENDIENTE` antes de confirmar. Si la sede se cae a la mitad, al reiniciar se liberan las reservas de los pedidos
+  en proceso y se reenvían las confirmaciones que no salieron (confirmar y liberar son idempotentes).
+
+## Interfaz web (`convitec.web`)
+
+Cada sede abre su propia interfaz al arrancar (`NodoSede`), solo en `127.0.0.1`:
+
+| Sede | URL |
+|---|---|
+| SJO | <http://127.0.0.1:8080/> |
+| ALA | <http://127.0.0.1:8081/> |
+| LIB | <http://127.0.0.1:8082/> |
+| LIM | <http://127.0.0.1:8083/> |
+
+`ServidorWeb` sirve cada archivo de `src/main/resources/web/` en `/<archivo>` (`/` es `index.html`) y la API JSON. Todas
+las respuestas JSON son un arreglo de objetos planos (el formato de `convitec.inventario.Json`).
+
+### Rutas HTTP por pantalla
+
+| Pantalla | Página | API que usa | Recibe | Devuelve |
+|---|---|---|---|---|
+| Todas (barra superior) | — | `GET /api/sede` | — | `[{codigo, sedes}]`, `sedes` = `"LIB,ALA,SJO,LIM"` |
+| Inicio | `GET /` | — | — | menú de pantallas |
+| Inventario local | `GET /inventario.html` | `GET /api/inventario/local` | — | `[{codigo, nombre, categoria, precio, existencias, reservado, disponible}]` |
+| Catálogo global | `GET /catalogo.html` | `GET /api/catalogo` (cada 5 s) | — | `[{codigo, nombre, descripcion, categoria, precio, LIB, ALA, SJO, LIM, total}]`: un campo por código de sede con su disponible |
+| Entrada de existencias | `GET /entrada.html` | `POST /api/inventario/entrada` | formulario `codigo=BEB-001&cantidad=5` | `200 [{codigo, disponible}]` · `400 [{error}]` código inexistente, cantidad no entera o ≤ 0 · `500 [{error}]` no se pudo guardar |
+| Nuevo pedido | `GET /pedido-nuevo.html` | `GET /api/catalogo` · `GET /api/pedidos/destinos` · `POST /api/pedidos` | formulario `destino=Cartago&codigo=BEB-001&cantidad=3&codigo=SNK-002&cantidad=1` (un par `codigo`/`cantidad` por producto, en orden) | destinos: `[{nombre, alcanzable, sede}]` · registro: `200 [{aceptado, id, estado, monto, sedes, mensaje}]` (aceptado o rechazado con su motivo) · `400 [{error}]` sin destino o productos, cantidad no entera o ≤ 0, producto inexistente · `500 [{error}]` no se pudo guardar |
+| Pedidos (pendientes e historial) | `GET /pedidos.html` (`#pendientes` o `#historial`) | `GET /api/pedidos[?estado=PENDIENTE\|ENTREGADO\|RECHAZADO]` (cada 5 s) · `GET /api/pedidos/detalle?id=SJO-000001` | — | `[{id, fecha, destino, estado, monto, unidades, productos, sedes, motivo, fechaEntrega, minutos}]` en orden de registro · detalle: `[{codigo, nombre, cantidad, precio, subtotal, sede}]` · `400 [{error}]` estado o pedido desconocido |
+| Ventas y estadísticas | `GET /ventas.html` | `GET /api/ventas` · `GET /api/ventas/resumen` · `GET /api/ventas/peores[?n=5]` (cada 5 s) · `GET /api/pedidos/detalle?id=...` | `n`: cuántos pedidos (1 a 50, por defecto 5) | ventas y peores: `[{id, fecha, fechaEntrega, destino, productos, unidades, monto, minutos, rendimiento}]` (`rendimiento` = colones por minuto, redondeado; 0 si el traslado fue de 0 minutos) · resumen: `[{pedidos, unidades, ingresos, estrellaCodigo, estrellaNombre, estrellaUnidades, estrellaIngresos}]` · `400 [{error}]` si `n` no es entero entre 1 y 50 |
+
+- Método equivocado → `405` con encabezado `Allow`; ruta o archivo inexistente → `404`.
+- Las rutas de pedidos están en `WebPedidos` (no en `ServidorWeb`), para que cada módulo agregue las suyas en su propio
+  archivo sin conflictos de Git. `ServidorWeb.iniciar` solo llama a `WebPedidos.registrar(...)` y `WebVentas.registrar(...)`.
+- En los destinos aparecen también los que no tienen ruta desde la sede (`alcanzable = 0`): elegirlos muestra el rechazo
+  con la liberación de reservas que pide el enunciado.
+- La entrada llama a `Inventario.entradaExistencias`; la mensajería difunde el `SYNC` sola, así que el catálogo de las
+  demás sedes lo muestra en su siguiente refresco.
+- Los precios y cantidades son enteros (colones y unidades).
+
+### Agregar una pantalla
+
+1. Crear `src/main/resources/web/<nombre>.html` (nombre en minúsculas, letras, números y guiones), con
+   `<link rel="stylesheet" href="/estilos.css">` y `<script src="/comun.js"></script>` al final del `<body>`.
+2. Sumar su enlace a `PANTALLAS` en `comun.js` para que aparezca en la barra.
+3. Si necesita datos, agregar su ruta en `ServidorWeb.iniciar` con `atender(intercambio, ruta, método, ...)`, que ya
+   valida ruta y método y convierte `IllegalArgumentException` en `400`. Documentarla en la tabla de arriba.
+
+`comun.js` también expone `sedeActual` (promesa con `{codigo, sedes}`), `colones(monto)` y `celda(fila, texto, clase)`.
+
+### Ventas y estadísticas
+
+- **Ventas** (`/ventas.html`) muestra el historial de ventas de la sede (pedidos entregados; al hacer clic en uno salen sus productos, cantidades y precios), el **producto estrella** y los **pedidos de menor rendimiento**. Se actualiza sola cada 5 segundos.
+- **Producto estrella:** el de mayores ingresos, es decir, unidades vendidas × precio unitario sumado en todos los pedidos entregados. Si dos empatan, gana el de código menor.
+- **Peores pedidos:** menor rendimiento = monto del pedido ÷ minutos de traslado. Un traslado de 0 minutos tiene rendimiento infinito, así que nunca queda entre los peores si hay otros.
+- El cálculo está en `convitec.ventas.EstadisticasVentas` (un `ArbolAVL` por código de producto y una inserción ordenada en un arreglo fijo, sin `sort` ni colecciones nativas). Las rutas están en `WebVentas`.
+
+### Distribución y entregas
+
+- **Entregas** (`/distribucion.html`) muestra la próxima parada, el camino y el tiempo total del recorrido para los pedidos pendientes de la sede.
+- **Procesar entregas** permite marcar como entregados los pedidos con una ruta alcanzable. El historial registra la fecha de entrega y los minutos de traslado.
+- Cada sede en ejecución programa salidas a las **11:00 a. m.** y a las **3:00 p. m.**, hora de Costa Rica.
+
+La prueba automática se hizo en SJO con un intervalo temporal de tres minutos. El pedido `SJO-000001` a Cartago pasó de Pendiente a Entregado sin pulsar el botón y registró 45 minutos de traslado.
+
+El grafo de distribución se carga desde `datos/rutas.json`.
+Los pesos de las conexiones representan minutos de traslado. 
+`GrafoDistribucion`usa Dijkstra para calcular los caminos de menor tiempo entre ubicaciones.
+Los destinos inalcanzables se informan y sus pedidos quedan pendientes.
+
+| Método y ruta | Qué hace |
+|---|---|
+| `GET /api/distribucion/recorrido` | Consulta el recorrido de los pedidos pendientes sin cambiar su estado. Devuelve el tiempo total, los tramos y los destinos inalcanzables. |
+| `POST /api/distribucion/entregar` | Procesa las entregas de los pedidos pendientes con destino alcanzable. Devuelve los pedidos entregados, sus minutos de traslado y el total del recorrido. |
+
+#### Diagrama de clases de Distribución
+
+```mermaid
+classDiagram
+    direction TB
+
+    class NodoSede {
+        -proximaSalida(ahora) ZonedDateTime
+        -programarSalida(programador, pedidos, grafo)
+    }
+
+    class ServidorWeb {
+        -recorridoDistribucion(pedidos, grafo) String
+        +procesarEntregas(pedidos, grafo) String
+    }
+
+    class GrafoDistribucion {
+        +cargar(archivo) GrafoDistribucion
+        +esAlcanzable(origen, destino) boolean
+        +caminoMinimo(origen, destino) Camino
+        +planificar(sede, destinosPendientes) Recorrido
+    }
+
+    class GestorPedidos {
+        +destinosPendientes() String[]
+        +pendientesHacia(destino)
+        +marcarEntregado(id, minutos)
+    }
+
+    class ValidadorRutaGrafo {
+        +esAlcanzable(codigoSede, destino) boolean
+    }
+
+    class ValidadorRuta {
+        <<interface>>
+    }
+
+    class Recorrido {
+        +tramos() Camino[]
+        +destinosInalcanzables() String[]
+        +minutosTotales() long
+    }
+
+    class Camino {
+        +ubicaciones() String[]
+        +minutos() long
+    }
+
+    NodoSede ..> ServidorWeb : ejecuta la salida programada
+    NodoSede ..> GrafoDistribucion : carga las rutas
+    ServidorWeb ..> GrafoDistribucion : planifica el recorrido
+    ServidorWeb ..> GestorPedidos : consulta y actualiza pedidos
+    GestorPedidos ..> ValidadorRuta : valida el destino
+    ValidadorRuta <|.. ValidadorRutaGrafo
+    ValidadorRutaGrafo --> GrafoDistribucion : consulta alcanzabilidad
+    GrafoDistribucion ..> Recorrido : devuelve
+    Recorrido --> "0..*" Camino : tramos
+```
+
+
+## Requerimientos extra
+
+Funcionalidades que van más allá de lo mínimo que pide el enunciado:
+
+1. **Reserva en dos fases con tiempo de espera.** Un pedido reserva, confirma o libera en cada sede proveedora; si una sede no responde en `--timeout` ms (5 s por defecto) el pedido se rechaza y se liberan todas las reservas. Ver `ServicioMensajeria` y `GestorPedidos`.
+2. **Mensajes sin duplicados.** El decorador `TransporteSinDuplicados` descarta mensajes ya procesados y guarda sus ids en `datos/<SEDE>/mensajes-procesados.txt`, de modo que una entrega repetida no vuelve a reservar.
+3. **Recuperación de pedidos interrumpidos.** Si una sede se cierra con un pedido en `EN_PROCESO`, al reiniciar `recuperarPedidosInterrumpidos()` libera las reservas o reenvía las confirmaciones. Ver `GestorPedidos`.
+4. **Salidas programadas a las 11:00 a. m. y 3:00 p. m.** (hora de Costa Rica), configurables con `--salidas HH:mm,HH:mm` para probarlas a mano, con el cálculo de la próxima salida probado en `NodoSedeSalidasTest`. Ver `NodoSede.proximaSalida`.
+5. **API web JSON por módulo y filtro por estado.** Cada módulo registra sus propias rutas (`WebPedidos`, `WebVentas`) y `GET /api/pedidos?estado=PENDIENTE|ENTREGADO|RECHAZADO` filtra el historial.
+6. **Red de mensajería en memoria para pruebas.** `RedMemoria` sustituye a RabbitMQ y permite probar sincronización y reservas entre sedes en una sola JVM, sin instalar nada.
+7. **Estadística de rendimiento de pedidos.** Los peores pedidos se miden por monto entre minutos de traslado (un traslado de 0 minutos cuenta como el mejor caso). Ver `EstadisticasVentas`.
+8. **Documento de diseño con dos aspectos comparados** (red de distribución y comunicación entre sedes), con diagramas y requerimientos de seguridad, costo y contexto. Ver [docs/diseno-di1-di4.md](docs/diseno-di1-di4.md) y su PDF.

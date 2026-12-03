@@ -1,15 +1,19 @@
 package convitec.mensajeria;
 
 import java.nio.file.Path;
+import java.time.LocalTime;
 
 /**
  * Configuración de una instancia de sede, leída de los argumentos de la línea de comandos:
  * {@code --sede SJO --rabbit-host 192.168.0.10}. Lo que no se indica toma un valor por defecto.
  */
 public record ConfiguracionSede(String sede, String[] sedes, String rabbitHost, int rabbitPuerto,
-        String usuario, String clave, Path carpetaDatos, Path semilla, long timeoutMs) {
+        String usuario, String clave, Path carpetaDatos, Path semilla, long timeoutMs, LocalTime[] salidas) {
 
     public static final String[] SEDES_POR_DEFECTO = {"LIB", "ALA", "SJO", "LIM"};
+
+    /** Horas de salida de distribución por defecto: 11:00 a. m. y 3:00 p. m. */
+    public static final LocalTime[] SALIDAS_POR_DEFECTO = {LocalTime.of(11, 0), LocalTime.of(15, 0)};
 
     public static String uso() {
         return String.join(System.lineSeparator(),
@@ -22,7 +26,8 @@ public record ConfiguracionSede(String sede, String[] sedes, String rabbitHost, 
                 "  --clave <texto>        clave de RabbitMQ (por defecto guest)",
                 "  --datos <carpeta>      carpeta de datos (por defecto datos/<CODIGO>)",
                 "  --semilla <archivo>    catálogo inicial (por defecto datos/productos-semilla.json)",
-                "  --timeout <ms>         espera máxima de una reserva remota (por defecto 5000)");
+                "  --timeout <ms>         espera máxima de una reserva remota (por defecto 5000)",
+                "  --salidas <HH:mm,...>  horas de salida de distribución, hora de Costa Rica (por defecto 11:00,15:00)");
     }
 
     /** Lanza IllegalArgumentException con un mensaje claro si los argumentos no son válidos. */
@@ -36,6 +41,7 @@ public record ConfiguracionSede(String sede, String[] sedes, String rabbitHost, 
         String datos = null;
         String semilla = "datos/productos-semilla.json";
         long timeout = 5000;
+        LocalTime[] salidas = SALIDAS_POR_DEFECTO;
 
         for (int i = 0; i < args.length; i += 2) {
             String opcion = args[i];
@@ -53,6 +59,7 @@ public record ConfiguracionSede(String sede, String[] sedes, String rabbitHost, 
                 case "--datos" -> datos = valor;
                 case "--semilla" -> semilla = valor;
                 case "--timeout" -> timeout = numero(opcion, valor);
+                case "--salidas" -> salidas = horas(valor);
                 default -> throw new IllegalArgumentException("Opción desconocida: " + opcion);
             }
         }
@@ -76,7 +83,7 @@ public record ConfiguracionSede(String sede, String[] sedes, String rabbitHost, 
             throw new IllegalArgumentException("El host de RabbitMQ no puede estar vacío");
         }
         return new ConfiguracionSede(sede, sedes, host, puerto, usuario, clave,
-                Path.of(datos != null ? datos : "datos/" + sede), Path.of(semilla), timeout);
+                Path.of(datos != null ? datos : "datos/" + sede), Path.of(semilla), timeout, salidas);
     }
 
     private static long numero(String opcion, String valor) {
@@ -85,6 +92,38 @@ public record ConfiguracionSede(String sede, String[] sedes, String rabbitHost, 
         } catch (NumberFormatException e) {
             throw new IllegalArgumentException(opcion + " debe ser un número: " + valor);
         }
+    }
+
+    /** Lee horas con formato H:mm o HH:mm separadas por coma, por ejemplo {@code 14:30,15:00}. */
+    private static LocalTime[] horas(String texto) {
+        String[] partes = texto.split(",", -1);
+        LocalTime[] horas = new LocalTime[partes.length];
+        for (int i = 0; i < partes.length; i++) {
+            String parte = partes[i].strip();
+            String[] campos = parte.split(":", -1);
+            if (campos.length != 2 || !soloDigitos(campos[0], 2) || !soloDigitos(campos[1], 2)) {
+                throw new IllegalArgumentException("Hora de salida inválida: '" + parte + "' (use HH:mm)");
+            }
+            int hora = Integer.parseInt(campos[0]);
+            int minuto = Integer.parseInt(campos[1]);
+            if (hora > 23 || minuto > 59) {
+                throw new IllegalArgumentException("Hora de salida fuera de rango: '" + parte + "'");
+            }
+            horas[i] = LocalTime.of(hora, minuto);
+        }
+        return horas;
+    }
+
+    private static boolean soloDigitos(String texto, int maximo) {
+        if (texto.isEmpty() || texto.length() > maximo) {
+            return false;
+        }
+        for (int i = 0; i < texto.length(); i++) {
+            if (texto.charAt(i) < '0' || texto.charAt(i) > '9') {
+                return false;
+            }
+        }
+        return true;
     }
 
     private static String[] dividir(String texto) {

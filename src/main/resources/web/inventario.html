@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="es">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Inventario local | ConviTEC</title>
+    <link rel="stylesheet" href="/estilos.css">
+</head>
+<body>
+<main>
+    <h1>Inventario local</h1>
+    <div class="tarjeta">
+        <div class="herramientas">
+            <input id="buscar" type="search" placeholder="Buscar por código o nombre" aria-label="Buscar producto">
+            <span class="nota" id="estado" role="status">Cargando inventario…</span>
+        </div>
+        <table hidden>
+            <thead>
+            <tr>
+                <th scope="col">Código</th>
+                <th scope="col">Producto</th>
+                <th scope="col">Categoría</th>
+                <th scope="col" class="num">Precio</th>
+                <th scope="col" class="num">Existencias</th>
+                <th scope="col" class="num">Reservado</th>
+                <th scope="col" class="num">Disponible</th>
+            </tr>
+            </thead>
+            <tbody></tbody>
+        </table>
+    </div>
+</main>
+<script src="/comun.js"></script>
+<script>
+    // GET /api/inventario/local → [{codigo, nombre, categoria, precio, existencias, reservado, disponible}]
+    let productos = [];
+    const tabla = document.querySelector("table");
+    const estado = document.querySelector("#estado");
+    const buscar = document.querySelector("#buscar");
+
+    function pintar() {
+        const texto = buscar.value.trim().toLowerCase();
+        const cuerpo = tabla.tBodies[0];
+        cuerpo.replaceChildren();
+        let visibles = 0;
+        for (const p of productos) {
+            if (texto && !(p.codigo + " " + p.nombre).toLowerCase().includes(texto)) continue;
+            const fila = cuerpo.insertRow();
+            celda(fila, p.codigo);
+            celda(fila, p.nombre);
+            celda(fila, p.categoria);
+            celda(fila, colones(p.precio), "num");
+            celda(fila, p.existencias, "num");
+            celda(fila, p.reservado, "num");
+            pastillaDisponible(celda(fila, "", "num"), p.disponible);
+            visibles++;
+        }
+        tabla.hidden = visibles === 0;
+        estado.textContent = productos.length === 0 ? "El inventario está vacío."
+            : visibles === 0 ? "Ningún producto coincide con la búsqueda."
+            : visibles + " productos";
+    }
+
+    fetch("/api/inventario/local")
+        .then(r => { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
+        .then(datos => { productos = datos; pintar(); })
+        .catch(() => { estado.textContent = "No se pudo cargar el inventario."; });
+    buscar.addEventListener("input", pintar);
+</script>
+</body>
+</html>

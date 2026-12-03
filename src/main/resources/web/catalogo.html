@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="es">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Catálogo global | ConviTEC</title>
+    <link rel="stylesheet" href="/estilos.css">
+</head>
+<body>
+<main>
+    <h1>Catálogo global</h1>
+    <div class="tarjeta">
+        <div class="herramientas">
+            <input id="buscar" type="search" placeholder="Buscar producto" aria-label="Buscar producto">
+            <select id="categoria" aria-label="Categoría"><option value="">Todas las categorías</option></select>
+            <span class="nota" id="estado" role="status">Cargando catálogo…</span>
+        </div>
+        <table hidden>
+            <thead><tr id="encabezado"></tr></thead>
+            <tbody></tbody>
+        </table>
+        <p class="nota vacio" style="font-size:13px;margin:8px 0 0">
+            La columna resaltada es esta sede. Las demás se actualizan con los mensajes de sincronización de las otras sedes.
+        </p>
+    </div>
+</main>
+<script src="/comun.js"></script>
+<script>
+    // GET /api/catalogo → [{codigo, nombre, descripcion, categoria, precio, <SEDE>: disponible..., total}]
+    const REFRESCO_MS = 5000;
+    let productos = [];
+    let sede = { codigo: "", sedes: [] };
+    let actualizado = null;
+    let fallo = false;
+    const tabla = document.querySelector("table");
+    const estado = document.querySelector("#estado");
+    const buscar = document.querySelector("#buscar");
+    const categoria = document.querySelector("#categoria");
+
+    function encabezado() {
+        const fila = document.querySelector("#encabezado");
+        fila.replaceChildren();
+        const columnas = [["Código", ""], ["Producto", ""], ["Precio", "num"]];
+        for (const s of sede.sedes) columnas.push([s, s === sede.codigo ? "num propia" : "num"]);
+        columnas.push(["Total", "num"]);
+        for (const [texto, clase] of columnas) {
+            const th = document.createElement("th");
+            th.scope = "col";
+            th.textContent = texto;
+            th.className = clase;
+            fila.append(th);
+        }
+    }
+
+    function categorias() {
+        const elegida = categoria.value;
+        const nombres = [...new Set(productos.map(p => p.categoria))];
+        categoria.length = 1;
+        for (const n of nombres) categoria.add(new Option(n, n, false, n === elegida));
+    }
+
+    function pintar() {
+        const texto = buscar.value.trim().toLowerCase();
+        const cuerpo = tabla.tBodies[0];
+        cuerpo.replaceChildren();
+        let visibles = 0;
+        for (const p of productos) {
+            if (categoria.value && p.categoria !== categoria.value) continue;
+            if (texto && !(p.codigo + " " + p.nombre).toLowerCase().includes(texto)) continue;
+            const fila = cuerpo.insertRow();
+            celda(fila, p.codigo);
+            celda(fila, p.nombre).title = p.descripcion;
+            celda(fila, colones(p.precio), "num");
+            for (const s of sede.sedes) celda(fila, p[s] ?? 0, s === sede.codigo ? "num propia" : "num");
+            celda(fila, p.total, "num").style.fontWeight = "500";
+            visibles++;
+        }
+        tabla.hidden = visibles === 0;
+        if (productos.length > 0 && visibles === 0) estado.textContent = "Ningún producto coincide.";
+    }
+
+    function reloj() {
+        if (fallo) {
+            estado.textContent = "Sin conexión con la sede. Reintentando…";
+        } else if (actualizado && !(productos.length > 0 && tabla.hidden)) {
+            estado.textContent = productos.length === 0 ? "El catálogo está vacío."
+                : "Actualizado hace " + Math.round((Date.now() - actualizado) / 1000) + " s";
+        }
+    }
+
+    async function cargar() {
+        try {
+            const r = await fetch("/api/catalogo");
+            if (!r.ok) throw new Error("HTTP " + r.status);
+            productos = await r.json();
+            actualizado = Date.now();
+            fallo = false;
+            categorias();
+            pintar();
+        } catch {
+            fallo = true;
+        }
+        reloj();
+    }
+
+    sedeActual.then(s => { sede = s; encabezado(); cargar(); })
+        .catch(() => { estado.textContent = "No se pudo cargar el catálogo."; });
+    setInterval(cargar, REFRESCO_MS);
+    setInterval(reloj, 1000);
+    buscar.addEventListener("input", pintar);
+    categoria.addEventListener("change", pintar);
+</script>
+</body>
+</html>

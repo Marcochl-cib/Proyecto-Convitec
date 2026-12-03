@@ -125,6 +125,11 @@ public final class GrafoDistribucion {
         return indice;
     }
 
+    /** Nombres de todas las ubicaciones del grafo, en el orden en que aparecen en el JSON de rutas. */
+    public String[] ubicaciones() {
+        return ubicaciones.clone();
+    }
+
     public boolean esAlcanzable(String origen, String destino) {
         return caminoMinimo(origen, destino) != null;
     }

@@ -1,0 +1,219 @@
+<!doctype html>
+<html lang="es">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Ventas | ConviTEC</title>
+    <link rel="stylesheet" href="/estilos.css">
+    <style>
+        .resumen { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; margin-bottom: 16px; }
+        .resumen .tarjeta strong { display: block; font-size: 22px; font-weight: 500; margin-top: 4px; }
+        .resumen .tarjeta span { font-size: 13px; color: var(--texto-2); }
+        .resumen .tarjeta small { display: block; font-size: 13px; color: var(--texto-3); margin-top: 2px; }
+        h2 { font-size: 16px; font-weight: 500; margin: 0 0 4px; }
+        .tarjeta + .tarjeta { margin-top: 16px; }
+        .explica { font-size: 13px; color: var(--texto-3); margin: 0 0 12px; }
+        tr.pedido { cursor: pointer; }
+        tr.pedido:hover td { background: var(--fondo); }
+        tr.pedido td:first-child::before { content: "▸ "; color: var(--texto-3); }
+        tr.pedido.abierto td:first-child::before { content: "▾ "; }
+        tr.detalle > td { background: var(--fondo); padding: 8px 12px 12px 28px; }
+        tr.detalle table { font-size: 13px; background: var(--superficie); border: 1px solid var(--borde); border-radius: 6px; }
+        .id, .fecha { font-variant-numeric: tabular-nums; white-space: nowrap; }
+        .desplazable { overflow-x: auto; }
+        .desplazable > table { min-width: 720px; }
+        .pastilla.inmediato { background: #eaf3de; color: var(--verde); }
+    </style>
+</head>
+<body>
+<main>
+    <h1>Ventas y estadísticas</h1>
+    <p class="nota" id="estado" role="status" style="font-size:13px;color:var(--texto-3);margin:-8px 0 12px">Cargando ventas…</p>
+
+    <div class="resumen">
+        <div class="tarjeta"><span>Pedidos entregados</span><strong id="r-pedidos">–</strong></div>
+        <div class="tarjeta"><span>Unidades vendidas</span><strong id="r-unidades">–</strong></div>
+        <div class="tarjeta"><span>Ingresos</span><strong id="r-ingresos">–</strong></div>
+        <div class="tarjeta"><span>Producto estrella</span><strong id="r-estrella">–</strong>
+            <small id="r-estrella-detalle"></small></div>
+    </div>
+
+    <div class="tarjeta">
+        <h2>Historial de ventas</h2>
+        <p class="explica">Pedidos entregados por esta sede. Haz clic en uno para ver sus productos, cantidades y precios.</p>
+        <div class="desplazable">
+            <table id="tabla-ventas" hidden>
+                <thead><tr>
+                    <th scope="col">Pedido</th><th scope="col">Entregado</th><th scope="col">Destino</th>
+                    <th scope="col">Productos</th><th scope="col" class="num">Total</th>
+                </tr></thead>
+                <tbody></tbody>
+            </table>
+        </div>
+        <p class="vacio" id="vacio-ventas" hidden>Todavía no hay pedidos entregados. Se entregan desde Entregas.</p>
+    </div>
+
+    <div class="tarjeta">
+        <h2>Pedidos de menor rendimiento</h2>
+        <p class="explica">Rendimiento = monto del pedido ÷ minutos de traslado. Mientras más bajo, peor: mucho tiempo de camino para poco dinero.</p>
+        <div class="desplazable">
+            <table id="tabla-peores" hidden>
+                <thead><tr>
+                    <th scope="col">#</th><th scope="col">Pedido</th><th scope="col">Destino</th>
+                    <th scope="col" class="num">Monto</th><th scope="col" class="num">Traslado</th>
+                    <th scope="col" class="num">Rendimiento</th>
+                </tr></thead>
+                <tbody></tbody>
+            </table>
+        </div>
+        <p class="vacio" id="vacio-peores" hidden>Sin pedidos entregados no hay nada que clasificar.</p>
+    </div>
+</main>
+<script src="/comun.js"></script>
+<script>
+    // GET /api/ventas          → [{id, fecha, fechaEntrega, destino, productos, unidades, monto, minutos, rendimiento}]
+    // GET /api/ventas/resumen  → [{pedidos, unidades, ingresos, estrellaCodigo, estrellaNombre, estrellaUnidades, estrellaIngresos}]
+    // GET /api/ventas/peores   → igual que /api/ventas, del peor al mejor rendimiento
+    // GET /api/pedidos/detalle?id=... → [{codigo, nombre, cantidad, precio, subtotal, sede}]
+    const REFRESCO_MS = 5000;
+    const TOP_PEORES = 5;
+    const estado = document.querySelector("#estado");
+    const cuerpoVentas = document.querySelector("#tabla-ventas tbody");
+    const cuerpoPeores = document.querySelector("#tabla-peores tbody");
+    const abiertos = new Set();
+    const detalles = new Map();
+    let ventas = [];
+    let fallo = false;
+
+    function fecha(iso) {
+        return iso ? new Date(iso).toLocaleString("es-CR", { dateStyle: "short", timeStyle: "short" }) : "";
+    }
+
+    function celdaRendimiento(fila, p) {
+        const td = fila.insertCell();
+        td.className = "num";
+        if (p.minutos === 0) {
+            const s = document.createElement("span");
+            s.className = "pastilla inmediato";
+            s.textContent = "Inmediato";
+            td.append(s);
+        } else {
+            td.textContent = colones(p.rendimiento) + "/min";
+        }
+    }
+
+    function pintarResumen(r) {
+        document.querySelector("#r-pedidos").textContent = r.pedidos;
+        document.querySelector("#r-unidades").textContent = r.unidades;
+        document.querySelector("#r-ingresos").textContent = colones(r.ingresos);
+        const hay = r.estrellaCodigo !== "";
+        document.querySelector("#r-estrella").textContent = hay ? r.estrellaNombre : "Sin ventas";
+        document.querySelector("#r-estrella-detalle").textContent = hay
+            ? r.estrellaUnidades + " unidades · " + colones(r.estrellaIngresos) : "";
+    }
+
+    function pintarPeores(lista) {
+        cuerpoPeores.replaceChildren();
+        lista.forEach((p, i) => {
+            const fila = cuerpoPeores.insertRow();
+            celda(fila, i + 1);
+            celda(fila, p.id, "id");
+            celda(fila, p.destino);
+            celda(fila, colones(p.monto), "num");
+            celda(fila, p.minutos + " min", "num");
+            celdaRendimiento(fila, p);
+        });
+        document.querySelector("#tabla-peores").hidden = lista.length === 0;
+        document.querySelector("#vacio-peores").hidden = lista.length !== 0;
+    }
+
+    function pintarVentas() {
+        cuerpoVentas.replaceChildren();
+        // Las más recientes primero.
+        for (const p of ventas.slice().reverse()) {
+            const fila = cuerpoVentas.insertRow();
+            fila.className = "pedido" + (abiertos.has(p.id) ? " abierto" : "");
+            fila.tabIndex = 0;
+            fila.setAttribute("aria-expanded", String(abiertos.has(p.id)));
+            celda(fila, p.id, "id");
+            celda(fila, fecha(p.fechaEntrega), "fecha");
+            celda(fila, p.destino);
+            celda(fila, p.productos);
+            celda(fila, colones(p.monto), "num");
+            const alternar = () => {
+                if (abiertos.has(p.id)) abiertos.delete(p.id); else abiertos.add(p.id);
+                pintarVentas();
+            };
+            fila.addEventListener("click", alternar);
+            fila.addEventListener("keydown", e => {
+                if (e.key === "Enter" || e.key === " ") { e.preventDefault(); alternar(); }
+            });
+            if (abiertos.has(p.id)) mostrarDetalle(fila, p);
+        }
+        document.querySelector("#tabla-ventas").hidden = ventas.length === 0;
+        document.querySelector("#vacio-ventas").hidden = ventas.length !== 0;
+    }
+
+    async function mostrarDetalle(fila, p) {
+        const extra = cuerpoVentas.insertRow(fila.sectionRowIndex + 1);
+        extra.className = "detalle";
+        const td = extra.insertCell();
+        td.colSpan = 5;
+        if (!detalles.has(p.id)) {
+            td.textContent = "Cargando productos…";
+            try {
+                const r = await fetch("/api/pedidos/detalle?id=" + encodeURIComponent(p.id));
+                if (!r.ok) throw new Error("HTTP " + r.status);
+                detalles.set(p.id, await r.json());
+            } catch {
+                td.textContent = "No se pudieron cargar los productos.";
+                return;
+            }
+        }
+        const lineas = document.createElement("table");
+        const cabeza = lineas.createTHead().insertRow();
+        for (const t of ["Código", "Producto", "Cantidad", "Precio unitario", "Subtotal"]) {
+            const th = document.createElement("th");
+            th.textContent = t;
+            if (["Cantidad", "Precio unitario", "Subtotal"].includes(t)) th.className = "num";
+            cabeza.append(th);
+        }
+        const filas = lineas.createTBody();
+        for (const l of detalles.get(p.id)) {
+            const f = filas.insertRow();
+            celda(f, l.codigo);
+            celda(f, l.nombre);
+            celda(f, l.cantidad, "num");
+            celda(f, colones(l.precio), "num");
+            celda(f, colones(l.subtotal), "num");
+        }
+        td.replaceChildren(lineas);
+    }
+
+    async function pedir(ruta) {
+        const r = await fetch(ruta);
+        if (!r.ok) throw new Error("HTTP " + r.status);
+        return r.json();
+    }
+
+    async function cargar() {
+        try {
+            const [resumen, historial, peores] = await Promise.all([
+                pedir("/api/ventas/resumen"), pedir("/api/ventas"), pedir("/api/ventas/peores?n=" + TOP_PEORES)]);
+            ventas = historial;
+            fallo = false;
+            estado.textContent = "Actualizado " + new Date().toLocaleTimeString("es-CR") + " · se actualiza solo cada 5 segundos";
+            pintarResumen(resumen[0]);
+            pintarVentas();
+            pintarPeores(peores);
+        } catch {
+            if (!fallo) estado.textContent = "No se pudieron cargar las ventas.";
+            fallo = true;
+        }
+    }
+
+    cargar();
+    setInterval(cargar, REFRESCO_MS);
+</script>
+</body>
+</html>
