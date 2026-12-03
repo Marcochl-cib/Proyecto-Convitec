@@ -28,7 +28,6 @@ src/test/java/convitec/                pruebas JUnit 5
 datos/productos-semilla.json     catálogo inicial de productos
 datos/<SEDE>/                    archivos locales de cada sede (no se versionan)
 docs/catalogo-avl.md             justificación del árbol AVL
-docs/pedidos-pendientes.md       qué falta para integrar pedidos con rutas, web y main
 docs/uml-sistema.md              diagrama de clases completo del sistema
 docs/diseno-di1-di4.md           documento de diseño (atributo Diseño, DI1–DI4)
 datos/rutas.json                 rutas de distribución (grafo)
@@ -275,7 +274,8 @@ de cualquier sede.
    el motivo.
 
 ```java
-GestorPedidos pedidos = new GestorPedidos(inventario, mensajeria, new ValidadorRutaPendiente(), Path.of("datos", "SJO"));
+GrafoDistribucion grafo = GrafoDistribucion.cargar(Path.of("datos", "rutas.json"));
+GestorPedidos pedidos = new GestorPedidos(inventario, mensajeria, new ValidadorRutaGrafo(grafo), Path.of("datos", "SJO"));
 pedidos.recuperarPedidosInterrumpidos();   // después de mensajeria.iniciar()
 
 ResultadoPedido r = pedidos.registrarPedido("Cartago", new String[]{"BEB-001", "SNK-002"}, new int[]{3, 1});
@@ -307,14 +307,6 @@ System.out.println(r.mensaje());           // "Pedido SJO-000001 aceptado: ..." 
 - `datos/<SEDE>/pedidos.json`, con escritura atómica. El pedido se guarda como `EN_PROCESO` antes de reservar y como
   `PENDIENTE` antes de confirmar. Si la sede se cae a la mitad, al reiniciar se liberan las reservas de los pedidos
   en proceso y se reenvían las confirmaciones que no salieron (confirmar y liberar son idempotentes).
-
-### Pendiente
-
-- [x] Integrar el módulo de Ventas y estadísticas. Debe mostrar el historial de ventas por sede, el producto estrella por ingresos y los pedidos entregados con menor rendimiento.
-- [ ] Probar las cuatro sedes en al menos dos computadoras conectadas. Verificar la sincronización del inventario, el registro de pedidos entre sedes y su entrega.
-- [ ] Verificar las salidas automáticas a las 11:00 a. m. y a las 3:00 p. m. con la configuración real.
-- [x] Completar el diagrama UML del sistema e incluir las clases y relaciones de Distribución. Ver [docs/uml-sistema.md](docs/uml-sistema.md).
-- [x] Completar el documento de diseño con los apartados DI1–DI4. Ver [docs/diseno-di1-di4.md](docs/diseno-di1-di4.md) (también en PDF: `docs/diseno-di1-di4.pdf`).
 
 ## Interfaz web (`convitec.web`)
 
